@@ -8,13 +8,13 @@ Remainder is a small, one-shot quota CLI written in Go with Cobra for its comman
 
 It is positioned as a personal-use tool for the maintainer's local quota evidence workflow.
 
-The source implements read-only Codex, Claude, Grok, Cursor, and Devin CLI providers, plus help, version, unavailable-provider behavior, and typed evidence output.
+The source implements read-only Codex, Claude, Grok, Cursor, Devin, and Antigravity providers, plus help, version, unavailable-provider behavior, and typed evidence output.
 
 Version scope and release evidence are in [docs/remainder/releases.md](docs/remainder/releases.md).
 
 ## Features
 
-* **Selected providers.** `--provider` and `--profile default` select Codex, Claude, Grok, Cursor, or Devin. Selectors and source limits are in [docs/remainder/providers.md](docs/remainder/providers.md).
+* **Selected providers.** `--provider` and `--profile default` select Codex, Claude, Grok, Cursor, Devin, or Antigravity. Selectors and source limits are in [docs/remainder/providers.md](docs/remainder/providers.md).
 
 * **`--all`.** Reads the fixed default Codex, Claude, Grok, and Devin contexts concurrently, followed by Cursor on Linux and macOS. The platform controls this list. Rules are in [docs/remainder/cli-contract.md](docs/remainder/cli-contract.md).
 

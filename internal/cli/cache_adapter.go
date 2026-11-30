@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/douglasjarquin/remainder/internal/antigravity"
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/claude"
 	"github.com/douglasjarquin/remainder/internal/codex"
@@ -109,6 +110,8 @@ func (a runtimeAdapter) provider(request evidence.Request) (nativeAdapter, error
 		provider = a.cursor
 	case "devin":
 		provider = a.devin
+	case antigravity.Provider:
+		provider = antigravity.Adapter{}
 	default:
 		return nil, fmt.Errorf("%w: unsupported provider %q", evidence.ErrInvalidSelection, request.Provider)
 	}
