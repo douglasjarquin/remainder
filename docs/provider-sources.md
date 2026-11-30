@@ -37,6 +37,8 @@ The older `docs.cursor.com` paths redirected to the generic documentation landin
 ## What fixtures prove
 
 The production CLI selects the native Codex, Claude, Grok, Cursor, or Devin CLI adapter for an explicit provider and `default` profile request.
+For an explicit Antigravity request, Remainder reads the installed `agy` CLI's quota report and leaves account identity unknown.
+See [Antigravity provider selection](remainder/providers.md) for the source and cache behavior.
 `--all` attempts Codex, Claude, Grok, and Devin default contexts, adding Cursor on Linux and macOS, with independent cache and failure handling; it performs no profile discovery.
 `internal/cli/fixture_test.go` provides a test-only observation adapter that records requests and call counts.
 The fixture is reused by CLI contract tests and cannot be selected by the built binary.

@@ -22,6 +22,10 @@ Use `--provider devin --profile default` for the Devin CLI credential file (`DEV
 On a cache miss, Devin collection makes one bounded Connect JSON `GetUserStatus` call against the credential's API server and normalizes daily and weekly quota percentages, resets, and reported ACU or credit balances.
 Account identity is verified through `userStatus.userId`; see [Devin file collection](docs/features/devin.md) for selectors and source limits.
 
+Use `--provider antigravity --profile default --cache off` on macOS or Linux to read the active Antigravity CLI quota.
+Remainder runs one bounded `agy -p /quota --output-format json` command and reports the weekly and five-hour windows for Gemini and Claude/GPT.
+The command response provides no account identifier, so this explicitly selected provider does not reuse or persist account quota and is excluded from `--all`.
+
 ## Formats
 
 The default report is deterministic one-line compact output.
