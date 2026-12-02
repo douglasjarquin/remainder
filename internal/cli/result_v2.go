@@ -1,0 +1,180 @@
+package cli
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/douglasjarquin/remainder/internal/cache"
+	"github.com/douglasjarquin/remainder/internal/evidence"
+)
+
+const (
+	formatJSONV2 = "json-v2"
+
+	diagnosticQuotaCollectionFailure = "quota_collection_failure"
+	diagnosticInvalidSelection       = "invalid_selection"
+	diagnosticCancellation           = "cancellation"
+	diagnosticCacheWarning           = "cache_warning"
+	diagnosticUnknown                = "unknown"
+)
+
+type resultDiagnostic struct {
+	Category        string            `json:"category"`
+	Origin          string            `json:"origin"`
+	Scope           string            `json:"scope,omitempty"`
+	Provider        evidence.Provider `json:"provider,omitempty"`
+	Profile         evidence.Profile  `json:"profile,omitempty"`
+	RetryAt         *string           `json:"retry_at,omitempty"`
+	ProviderRetryAt *string           `json:"provider_retry_at,omitempty"`
+	Message         string            `json:"message"`
+}
+
+type resultEnvelopeV2 struct {
+	SchemaVersion string             `json:"schema_version"`
+	Outcome       evidence.Outcome   `json:"outcome"`
+	Observations  []jsontext.Value   `json:"observations"`
+	Diagnostics   []resultDiagnostic `json:"diagnostics"`
+}
+
+func writeResultV2(writer io.Writer, observations []evidence.Observation, diagnostics []resultDiagnostic, outcome evidence.Outcome) error {
+	encoded, err := renderResultV2(observations, diagnostics, outcome)
+	if err != nil {
+		return err
+	}
+	if _, err := writer.Write(append(encoded, '\n')); err != nil {
+		return fmt.Errorf("write JSON v2: %w", err)
+	}
+	return nil
+}
+
+func renderResultV2(observations []evidence.Observation, diagnostics []resultDiagnostic, outcome evidence.Outcome) ([]byte, error) {
+	raw := make([]jsontext.Value, 0, len(observations))
+	for _, observation := range observations {
+		encoded, err := evidence.RenderJSON(observation)
+		if err != nil {
+			return nil, err
+		}
+		raw = append(raw, jsontext.Value(encoded))
+	}
+	if diagnostics == nil {
+		diagnostics = []resultDiagnostic{}
+	}
+	encoded, err := json.Marshal(resultEnvelopeV2{SchemaVersion: "v2", Outcome: outcome, Observations: raw, Diagnostics: diagnostics}, json.Deterministic(true))
+	if err != nil {
+		return nil, fmt.Errorf("render JSON v2: %w", err)
+	}
+	return encoded, nil
+}
+
+func writeV2Failure(cmdErr error, writer io.Writer, opts options, observations []evidence.Observation, diagnostics []resultDiagnostic, outcome evidence.Outcome) error {
+	if opts.format != formatJSONV2 {
+		return cmdErr
+	}
+	if err := writeResultV2(writer, observations, diagnostics, outcome); err != nil {
+		return err
+	}
+	return redactedV2Error{err: cmdErr, message: diagnosticContext(diagnostics)}
+}
+
+type redactedV2Error struct {
+	err     error
+	message string
+}
+
+func (e redactedV2Error) Error() string {
+	return e.message
+}
+
+func (e redactedV2Error) Unwrap() error {
+	return e.err
+}
+
+func diagnosticContext(diagnostics []resultDiagnostic) string {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Category != diagnosticCacheWarning {
+			return diagnostic.Message
+		}
+	}
+	return "unclassified failure"
+}
+
+type observationDetail struct {
+	observation evidence.Observation
+	result      cache.Result
+	err         error
+}
+
+func diagnosticsForDetail(request evidence.Request, detail observationDetail) []resultDiagnostic {
+	diagnostics := []resultDiagnostic{}
+	if detail.err != nil {
+		diagnostics = append(diagnostics, diagnosticForError(request, detail.err, detail.result))
+	} else if detail.result.CollectionError != nil {
+		diagnostics = append(diagnostics, diagnosticForError(request, detail.result.CollectionError, detail.result))
+	}
+	if detail.result.Warning != "" {
+		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, detail.result.Warning))
+	}
+	return diagnostics
+}
+
+func cacheWarningDiagnostic(request evidence.Request, warning cache.Warning) resultDiagnostic {
+	message := "cache warning"
+	if warning == cache.WarningStorageUnavailable {
+		message = string(cache.WarningStorageUnavailable)
+	}
+	return resultDiagnostic{Category: diagnosticCacheWarning, Origin: "cache", Scope: "storage", Provider: request.Provider, Profile: request.Profile, Message: message}
+}
+
+func observationFailureDiagnostics(observation evidence.Observation) []resultDiagnostic {
+	diagnostics := make([]resultDiagnostic, 0, len(observation.Failures))
+	for _, failure := range observation.Failures {
+		diagnostics = append(diagnostics, resultDiagnostic{Category: diagnosticQuotaCollectionFailure, Origin: "provider", Scope: failure.Scope, Provider: observation.Provider, Profile: observation.Profile, Message: failure.Message})
+	}
+	return diagnostics
+}
+
+func diagnosticForError(request evidence.Request, err error, result cache.Result) resultDiagnostic {
+	diagnostic := resultDiagnostic{Category: diagnosticUnknown, Origin: "cli", Scope: "collection", Provider: request.Provider, Profile: request.Profile, Message: "unclassified failure"}
+	switch {
+	case errors.Is(err, context.Canceled):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticCancellation, "cli", "operation", "operation canceled"
+	case errors.Is(err, evidence.ErrWrongAccount):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticInvalidSelection, "cli", "account", "quota account does not match"
+	case errors.Is(err, evidence.ErrInvalidSelection), errors.Is(err, evidence.ErrNoMatch):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticInvalidSelection, "cli", "selection", "requested quota evidence is unavailable"
+	case errors.Is(err, cache.ErrBackoff):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "refresh", "cache refresh is temporarily backed off"
+	case errors.Is(err, cache.ErrLockTimeout), errors.Is(err, context.DeadlineExceeded):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "provider", "collection", "quota collection timed out"
+		if errors.Is(err, cache.ErrLockTimeout) {
+			diagnostic.Origin, diagnostic.Scope = "cache", "refresh"
+		}
+	case errors.Is(err, cache.ErrUnavailable):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "cache", "cached quota evidence is unavailable"
+	case errors.Is(err, evidence.ErrStale):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "freshness", "quota evidence is stale"
+	case errors.Is(err, evidence.ErrProviderUnavailable), errors.Is(err, ErrUnavailable):
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "provider", "collection", "quota is unavailable"
+	}
+	if result.RetryAt != nil {
+		diagnostic.RetryAt = formatDiagnosticTime(*result.RetryAt)
+	} else if backoff, ok := errors.AsType[*cache.BackoffError](err); ok {
+		diagnostic.RetryAt = formatDiagnosticTime(backoff.RetryAt)
+	}
+	if result.ProviderRetryAt != nil {
+		diagnostic.ProviderRetryAt = formatDiagnosticTime(*result.ProviderRetryAt)
+	} else if fetch, ok := errors.AsType[*cache.FetchError](err); ok && !fetch.RetryAt.IsZero() {
+		diagnostic.ProviderRetryAt = formatDiagnosticTime(fetch.RetryAt)
+	}
+	return diagnostic
+}
+
+func formatDiagnosticTime(value time.Time) *string {
+	formatted := value.UTC().Format(time.RFC3339Nano)
+	return &formatted
+}

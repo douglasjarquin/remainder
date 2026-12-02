@@ -239,11 +239,11 @@ func cachedOnlyError(loaded loadedRecord) error {
 }
 
 func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAccount string, policy Policy, fetched FetchResult) (Result, error) {
+	failure, providerRetryAt := Classify(fetched.Err)
 	if current.state == recordUnknown {
-		return Result{}, fetched.Err
+		return failureResult(fetched.Err, failure, providerRetryAt, nil), fetched.Err
 	}
 	now := s.options.Now()
-	failure, providerRetryAt := Classify(fetched.Err)
 	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding)}
 	if current.state == recordSupported {
 		value = current.record
@@ -257,10 +257,32 @@ func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAcc
 		value.RetryAt = &retryAt
 	}
 	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
-		return Result{}, fetched.Err
+		return failureResult(fetched.Err, failure, providerRetryAt, nil), fetched.Err
 	}
 	if decide(loadedRecord{state: recordSupported, record: value}, expectedAccount, policy, now, false) == decisionServeStale {
-		return cachedResult(value, true), nil
+		result := cachedResult(value, true)
+		result.CollectionError = fetched.Err
+		result.FailureKind = failure
+		result.ProviderRetryAt = retryHint(providerRetryAt)
+		result.RetryAt = value.RetryAt
+		return result, nil
 	}
-	return Result{}, fetched.Err
+	return failureResult(fetched.Err, failure, providerRetryAt, value.RetryAt), fetched.Err
+}
+
+func failureResult(err error, kind FailureKind, providerRetryAt time.Time, retryAt *time.Time) Result {
+	result := Result{CollectionError: err, FailureKind: kind, ProviderRetryAt: retryHint(providerRetryAt)}
+	if retryAt != nil {
+		value := *retryAt
+		result.RetryAt = &value
+	}
+	return result
+}
+
+func retryHint(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	result := value
+	return &result
 }

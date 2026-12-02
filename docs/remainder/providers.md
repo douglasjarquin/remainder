@@ -30,5 +30,37 @@ The command response provides no account identifier, so this explicitly selected
 
 The default report is deterministic one-line compact output.
 
-Use `--format json` for the versioned JSON observation, `--format toon` for the same facts as a TOON document, or `value --provider PROVIDER --profile PROFILE --window WINDOW --field remaining` for one scalar value.
+Use `--format json` for the versioned JSON observation, `--format json-v2` for the machine result envelope, `--format toon` for the same facts as a TOON document, or `value --provider PROVIDER --profile PROFILE --window WINDOW --field remaining` for one scalar value.
 The scalar fields also include `reset`, `duration`, and `pace`.
+
+## JSON v2 result envelope
+
+`--format json-v2` is opt in and uses the same envelope for one provider and `--all`:
+
+```json
+{"schema_version":"v2","outcome":"complete","observations":[],"diagnostics":[]}
+```
+
+`outcome` is the overall `complete`, `partial`, or `unavailable` result.
+`observations` contains only available observations, each serialized with the unchanged v1 observation schema.
+Remainder never invents account, source, window, or observation facts for a provider whose collection failed.
+`diagnostics` contains structured supplementary collection, selection, cancellation, and cache facts.
+
+A diagnostic has required `category`, `origin`, and `message` strings.
+It adds `provider` and `profile` when they are known, `scope` when a narrower scope is known, and retry timestamps when they apply.
+The stable categories are `quota_collection_failure`, `invalid_selection`, `cancellation`, `cache_warning`, and `unknown`.
+`unknown` is explicit and is not collapsed into another category.
+`origin` identifies the broad decision owner (`provider`, `cache`, or `cli`), while `scope` names the narrower operation or evidence scope.
+Messages are sanitized human context only; they are not stable machine keys and never intentionally contain tokens, cookies, credential paths, raw provider response bodies, or raw error chains.
+
+`retry_at` is the effective bounded local cache retry deadline.
+`provider_retry_at` is the provider's original retry hint when the current typed provider failure carried one.
+They are separate because the cache bounds missing, invalid, and excessive hints; a later backoff diagnostic can expose the effective local deadline without retaining the original hint.
+
+The v2 envelope is versioned independently from the v1 observations it embeds.
+Consumers must require `schema_version` `v2`, ignore unknown optional fields, and treat unknown diagnostic categories as unknown/unclassified.
+Additive optional fields and categories are forward compatible; removing or changing required fields or existing field meanings requires a new envelope version.
+Small examples live in [fixtures](fixtures/); see `json-v2-complete.json`, `json-v2-partial-cache-warning.json`, and `json-v2-unavailable-backoff.json`.
+
+The scalar `value` command has no envelope mode.
+Compact, v1 JSON, and TOON output are unchanged.

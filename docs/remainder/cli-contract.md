@@ -19,6 +19,31 @@ Exit 0 means the selected evidence is usable, including zero, exhausted, and unl
 
 Exit 1 means the observation is unavailable, exit 2 means invocation or selection is invalid, exit 3 means a partial observation was rendered, and exit 130 means interruption.
 Selecting an unknown or non-applicable pace exits 2 with an explicit undefined-value error.
+These meanings are unchanged for `--format json-v2`.
+After valid argument parsing selects `json-v2`, unavailable, partial, cancellation, and post-parse selection failures write the envelope to stdout before returning the same exit.
+Help, version, malformed arguments, format validation failures, unwritable output, and scalar `value` keep their existing contracts and do not synthesize an envelope.
+
+A consumer must read stdout even when the exit is 1 or 3:
+
+```sh
+set +e
+output=$(remainder --all --format json-v2 2>remainder.stderr)
+status=$?
+set -e
+case "$status" in
+  0|1|3)
+    printf '%s
+' "$output" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["outcome"], len(r["observations"]), len(r["diagnostics"]))'
+    ;;
+  2|130)
+    cat remainder.stderr >&2
+    exit "$status"
+    ;;
+esac
+```
+
+The stderr stream remains supplementary human context.
+Machine consumers should use stdout diagnostics rather than scraping stderr.
 
 The observation records last-observed account identity separately from freshness and credential binding.
 

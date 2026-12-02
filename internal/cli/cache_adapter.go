@@ -126,27 +126,34 @@ type cacheAdapter interface {
 }
 
 func observe(cmd *cobra.Command, adapter Adapter, request evidence.Request, policy cache.Policy, policySet bool) (evidence.Observation, error) {
+	detail := observeDetailed(cmd, adapter, request, policy, policySet)
+	return detail.observation, detail.err
+}
+
+func observeDetailed(cmd *cobra.Command, adapter Adapter, request evidence.Request, policy cache.Policy, policySet bool) observationDetail {
 	if policy.Mode == cache.ModeOff {
 		if _, ok := adapter.(cacheAdapter); !ok && policySet {
-			return evidence.Observation{}, fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)
+			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
-		return adapter.Observe(cmd.Context(), request)
+		observation, err := adapter.Observe(cmd.Context(), request)
+		return observationDetail{observation: observation, err: err}
 	}
 	cached, ok := adapter.(cacheAdapter)
 	if !ok {
 		if policySet {
-			return evidence.Observation{}, fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)
+			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
-		return adapter.Observe(cmd.Context(), request)
+		observation, err := adapter.Observe(cmd.Context(), request)
+		return observationDetail{observation: observation, err: err}
 	}
 	result, err := cached.ObserveWithCache(cmd.Context(), request, policy)
 	if canceled := cmd.Context().Err(); canceled != nil {
-		return evidence.Observation{}, canceled
+		return observationDetail{result: result, err: canceled}
 	}
 	if result.Warning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "remainder: warning: %s\n", result.Warning)
 	}
-	return result.Observation, err
+	return observationDetail{observation: result.Observation, result: result, err: err}
 }
 
 func readCachePolicy(cmd *cobra.Command) (cache.Policy, error) {
