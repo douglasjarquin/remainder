@@ -20,7 +20,7 @@ func TestAdapterObserve_normalizesCodexWindows(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-secret" || r.Header.Get("ChatGPT-Account-Id") != "acct-test" {
 			t.Fatal("request did not carry the selected synthetic identity")
 		}
-		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":"2026-03-08T20:00:00Z"},"secondary_window":{"used_percent":"20","limit_window_seconds":"604800","reset_at":1773000000}},"code_review_rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}}],"credits":{"balance":"7"}}`)
+		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":100,"limit_window_seconds":18000,"reset_at":"2026-03-08T20:00:00Z"},"secondary_window":{"used_percent":"20","limit_window_seconds":"604800","reset_at":1773000000}},"code_review_rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}},{"metered_feature":"raw/metered feature","rate_limit":{"primary_window":{"used_percent":30,"limit_window_seconds":3600}}}],"credits":{"balance":"7"}}`)
 	}))
 	defer server.Close()
 
@@ -31,7 +31,7 @@ func TestAdapterObserve_normalizesCodexWindows(t *testing.T) {
 	if observation.Account.LastObserved != "acct-test" || observation.Account.Binding != evidence.IdentityVerified {
 		t.Fatalf("account = %+v, want verified selected account", observation.Account)
 	}
-	if len(observation.Windows) != 7 {
+	if len(observation.Windows) != 9 {
 		t.Fatalf("windows = %d, want known and unknown base, review, model, and credits windows", len(observation.Windows))
 	}
 	resets := make(map[evidence.WindowID]time.Time)
@@ -52,6 +52,26 @@ func TestAdapterObserve_normalizesCodexWindows(t *testing.T) {
 	model, err := evidence.SelectValue(observation, evidence.ValueRequest{Provider: "codex", Profile: "default", Window: "model_gpt-test_window_3600", Field: evidence.FieldRemaining}, evidence.FreshOnly)
 	if err != nil || model != "75\n" {
 		t.Fatalf("model remaining = %q, %v, want 75", model, err)
+	}
+	windows := make(map[evidence.WindowID]evidence.Window, len(observation.Windows))
+	for _, window := range observation.Windows {
+		windows[window.ID] = window
+	}
+	modelMetadata := windows["model_gpt-test_window_3600"].Metadata
+	if modelMetadata == nil || modelMetadata.ProviderIdentifier != "gpt-test" || modelMetadata.Applicability.Kind != evidence.ApplicabilityUnknown || modelMetadata.Category != evidence.WindowCategoryRestriction {
+		t.Fatalf("model metadata = %+v", modelMetadata)
+	}
+	rawMetadata := windows["model_raw_metered_feature_window_3600"].Metadata
+	if rawMetadata == nil || rawMetadata.ProviderIdentifier != "raw/metered feature" || rawMetadata.Applicability.Kind != evidence.ApplicabilityUnknown {
+		t.Fatalf("raw metered-feature metadata = %+v", rawMetadata)
+	}
+	reviewMetadata := windows["code_review_five_hour"].Metadata
+	if reviewMetadata == nil || reviewMetadata.Applicability.Kind != evidence.ApplicabilityFeature || reviewMetadata.Applicability.Subject != "code_review" {
+		t.Fatalf("code-review metadata = %+v", reviewMetadata)
+	}
+	baseMetadata := windows["weekly"].Metadata
+	if baseMetadata == nil || baseMetadata.Applicability.Kind != evidence.ApplicabilityUnknown || len(baseMetadata.SourceIdentifiers) == 0 {
+		t.Fatalf("base metadata = %+v", baseMetadata)
 	}
 }
 

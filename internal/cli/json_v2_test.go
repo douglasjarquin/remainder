@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -91,6 +92,64 @@ func publishedFixtureObservation(now time.Time) evidence.Observation {
 	}
 }
 
+type v2FixtureNativeSource struct {
+	binding     cache.Binding
+	observation evidence.Observation
+	calls       int
+}
+
+func (s *v2FixtureNativeSource) CacheBinding(context.Context, evidence.Request) (cache.Binding, error) {
+	return s.binding, nil
+}
+
+func (s *v2FixtureNativeSource) Observe(context.Context, evidence.Request) (evidence.Observation, error) {
+	s.calls++
+	return s.observation, nil
+}
+
+func v2FixtureBinding() cache.Binding {
+	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-credential-revision"}
+}
+
+func runRoundTrippedV2Fixture(t *testing.T, now time.Time, observation evidence.Observation) string {
+	t.Helper()
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	source := &v2FixtureNativeSource{binding: v2FixtureBinding(), observation: observation}
+	adapter := runtimeAdapter{codex: source, newStore: func() (*cache.Store, error) { return store, nil }}
+	args := []string{"--provider=codex", "--profile=default", "--format=json-v2"}
+	var liveOut, liveErr bytes.Buffer
+	liveCode := executeWithAdapterAt(t.Context(), args, &liveOut, &liveErr, "test", now, adapter)
+	var cacheOut, cacheErr bytes.Buffer
+	cacheArgs := append(append([]string(nil), args...), "--cache=only")
+	cacheCode := executeWithAdapterAt(t.Context(), cacheArgs, &cacheOut, &cacheErr, "test", now, adapter)
+	if liveCode != 0 || cacheCode != 0 || source.calls != 1 || liveErr.Len() != 0 || cacheErr.Len() != 0 {
+		t.Fatalf("live=%d cached=%d calls=%d liveErr=%q cacheErr=%q", liveCode, cacheCode, source.calls, liveErr.String(), cacheErr.String())
+	}
+	liveEnvelope := decodeV2Raw(t, liveOut.String())
+	cacheEnvelope := decodeV2Raw(t, cacheOut.String())
+	if !reflect.DeepEqual(liveEnvelope["observation_metadata"], cacheEnvelope["observation_metadata"]) {
+		t.Fatalf("live/cache metadata round trip mismatch\nlive: %v\ncache: %v", liveEnvelope["observation_metadata"], cacheEnvelope["observation_metadata"])
+	}
+	return cacheOut.String()
+}
+
+func runLegacyV2Fixture(t *testing.T, now time.Time, observation evidence.Observation) string {
+	t.Helper()
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := v2FixtureBinding()
+	if _, err := store.Put(t.Context(), binding, observation); err != nil {
+		t.Fatal(err)
+	}
+	source := &v2FixtureNativeSource{binding: binding, observation: evidence.Observation{}}
+	adapter := runtimeAdapter{codex: source, newStore: func() (*cache.Store, error) { return store, nil }}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--format=json-v2", "--cache=only"}, &stdout, &stderr, "test", now, adapter)
+	if code != 0 || source.calls != 0 || stderr.Len() != 0 {
+		t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, source.calls, stdout.String(), stderr.String())
+	}
+	return stdout.String()
+}
+
 func runPublishedFixtureScenario(t *testing.T, name string) string {
 	t.Helper()
 	now := fixedCLINow()
@@ -98,6 +157,13 @@ func runPublishedFixtureScenario(t *testing.T, name string) string {
 	switch name {
 	case "json-v2-complete.json":
 		adapter = &fixtureAdapter{observation: publishedFixtureObservation(now)}
+	case "json-v2-source-context.json":
+		observation := publishedFixtureObservation(now)
+		amount := evidence.JSONNumber("70")
+		observation.Windows = []evidence.Window{{ID: "model_raw_metered_feature_window_3600", Scope: evidence.ScopeModel, Unit: "percent", Limits: []evidence.Limit{{ID: "model_raw_metered_feature_window_3600_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"additional_rate_limits[0].rate_limit.primary_window"}, ProviderIdentifier: "raw/metered feature", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}}}
+		return runRoundTrippedV2Fixture(t, now, observation)
+	case "json-v2-legacy-metadata.json":
+		return runLegacyV2Fixture(t, now, publishedFixtureObservation(now))
 	case "json-v2-partial-cache-warning.json":
 		observation := publishedFixtureObservation(now)
 		observation.Outcome = evidence.OutcomePartial
@@ -130,7 +196,7 @@ func decodePublishedJSON(t *testing.T, content string) any {
 }
 
 func TestExecuteJSONV2_publishedFixturesMatchDeterministicCLIOutput(t *testing.T) {
-	for _, name := range []string{"json-v2-complete.json", "json-v2-partial-cache-warning.json", "json-v2-unavailable-backoff.json"} {
+	for _, name := range []string{"json-v2-complete.json", "json-v2-source-context.json", "json-v2-legacy-metadata.json", "json-v2-partial-cache-warning.json", "json-v2-unavailable-backoff.json"} {
 		t.Run(name, func(t *testing.T) {
 			content, err := os.ReadFile("../../docs/remainder/fixtures/" + name)
 			if err != nil {

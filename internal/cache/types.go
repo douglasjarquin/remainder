@@ -2,7 +2,9 @@ package cache
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -73,6 +75,14 @@ func (b Binding) Validate() error {
 		return ErrInvalidBinding
 	}
 	return nil
+}
+
+func SourceBindingReference(binding Binding) string {
+	if binding.Validate() != nil {
+		return ""
+	}
+	value := "remainder-source-binding-v1\x00" + string(binding.Provider) + "\x00" + string(binding.Profile) + "\x00" + binding.ResponseBoundary + "\x00" + binding.SourceKind + "\x00" + binding.SourceName + "\x00" + binding.CredentialFingerprint
+	return "sbv1_" + fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
 }
 
 type FailureKind string

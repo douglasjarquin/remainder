@@ -91,7 +91,7 @@ func readRecord(path, wantBinding string) loadedRecord {
 	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry {
 		return loadedRecord{state: recordCorrupt}
 	}
-	return loadedRecord{state: recordSupported, record: value, supplementalFailures: readSupplementalSidecar(path, value)}
+	return loadedRecord{state: recordSupported, record: value, supplementalFailures: readSupplementalSidecar(path, value), windowMetadata: readWindowMetadataSidecar(path, value)}
 }
 
 func supplementalSidecarPath(snapshotPath string) string {

@@ -84,12 +84,19 @@ func (a runtimeAdapter) ObserveWithCache(ctx context.Context, request evidence.R
 			return cache.Result{}, cache.ErrUnavailable
 		}
 		observation, fetchErr := provider.Observe(ctx, request)
+		if observation.Provider != "" {
+			observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
+		}
 		return cache.Result{Observation: observation, Warning: cache.WarningStorageUnavailable, CacheError: err}, fetchErr
 	}
-	return store.Resolve(ctx, binding, request.Account, policy, func(fetchContext context.Context) cache.FetchResult {
+	result, err := store.Resolve(ctx, binding, request.Account, policy, func(fetchContext context.Context) cache.FetchResult {
 		observation, fetchErr := provider.Observe(fetchContext, request)
 		return cache.FetchResult{Observation: observation, Err: fetchErr}
 	})
+	if result.Observation.Provider != "" {
+		result.Observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
+	}
+	return result, err
 }
 
 type nativeAdapter interface {

@@ -64,10 +64,54 @@ Messages are sanitized human context only; they are not stable machine keys and 
 `provider_retry_at` is the provider's original retry hint when the current typed provider failure carried one.
 They are separate because the cache bounds missing, invalid, and excessive hints; a later backoff diagnostic can expose the effective local deadline without retaining the original hint.
 
+## Source binding and window metadata
+
+`observation_metadata` is an additive JSON v2 array aligned by index with `observations`.
+It never changes the embedded v1 observation, scalar selectors, compact output, JSON output, TOON output, or cached observation timestamps.
+Each entry repeats `provider`, `profile`, and `observed_at` for correlation and adds `source_binding` plus a `windows` object keyed by the selected existing window IDs.
+When a window or scope filter selects a subset, only that subset appears.
+
+`source_binding.status` is `established` or `unknown`.
+An established `reference` is an opaque local `sbv1_` value derived through a domain-separated hash from the existing provider/profile, response-boundary, source-kind/name, and credential-revision binding inputs.
+The same selected context therefore produces the same reference on a live observation and an eligible cache hit.
+A different selected source or a replaced credential revision is a different binding and cannot silently reuse the old reference.
+The reference is not provider account identity, does not prove remote account ownership, and cannot prove that two credential files belong to one subscription.
+It is also distinct from the internal credential fingerprint and raw cache key.
+It never contains the credential, credential contents, raw credential path, internal fingerprint, or cache key.
+When the existing binding cannot be established, or an explicit `--cache=off` invocation bypasses the binding machinery, the status remains `unknown` rather than inventing a source context.
+
+Window metadata contains only evidence Remainder can establish.
+`source_identifiers` records original response field or wire paths when normalization knows them.
+`provider_identifier` preserves a raw provider model, metered-feature, or product identifier separately from the sanitized display window ID.
+`category` is `restriction` for a time-window rate or quota restriction, `balance` for a credit/spend balance, `allowance` for a bounded allowance family, `usage` for usage-only evidence, or `unknown` when the source did not establish one.
+`applicability.kind` is `account`, `product`, `feature`, or `unknown`; `subject` is the raw provider product or feature identifier only when that kind is established.
+`applicability.execution` is `unknown` in this slice because no provider evidence establishes which native CLI, model, or HC role consumes the window.
+A provider product label is therefore not model applicability.
+`pool.status` remains `unknown` unless provider evidence establishes a shared pool or jointly limiting relationship.
+This first slice establishes no such relationship; identical units, account scope, or nearby windows are never treated as one spendable pool.
+
+Codex metadata preserves the base rate-limit container path, `code_review_rate_limit`, additional rate-limit paths, and raw `metered_feature`/`limit_name` identifiers.
+Only the literal `code_review_rate_limit` evidence has feature applicability to `code_review`.
+Additional `metered_feature` identifiers remain raw provider identifiers with unknown applicability because the pinned source describes them as model-or-feature extras and does not establish which execution consumes them.
+A reviewer must not select `code_review_*` as ordinary model quota.
+
+Grok metadata preserves the consumer RPC wire paths for the shared percentage, product entries, and prepaid balance.
+A product entry's raw numeric product kind is its provider identifier; a kind with pinned product evidence can establish product applicability to that kind only, while an unspecified or unfamiliar kind keeps applicability unknown.
+It does not establish which native CLI or model consumes that product.
+The shared percentage, product percentages, and prepaid balance remain separate windows; two HC role templates consuming the same selected context are consumers of one observation, not two provider allowances.
+
+Devin metadata preserves the observed `userStatus.planStatus` field paths.
+Daily and weekly quota windows are account-applicable percentage restrictions.
+ACU and prompt/flow/flex credit families retain their units and balances with unknown applicability when the response does not establish which SWE invocation or product consumes them.
+
+New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and window IDs.
+The strict `snapshot.json` observation schema remains unchanged.
+Missing, corrupt, mismatched, or legacy-absent sidecars are ignored and their windows render explicit unknown metadata rather than guessed applicability.
+
 The v2 envelope is versioned independently from the v1 observations it embeds.
 Consumers must require `schema_version` `v2`, ignore unknown optional fields, and treat unknown diagnostic categories as unknown/unclassified.
 Additive optional fields and categories are forward compatible; removing or changing required fields or existing field meanings requires a new envelope version.
-Small examples live in [fixtures](fixtures/); see `json-v2-complete.json`, `json-v2-partial-cache-warning.json`, `json-v2-unavailable-backoff.json`, and `json-v2-forward-compat.json`.
+Small examples live in [fixtures](fixtures/); see `json-v2-complete.json`, `json-v2-source-context.json`, `json-v2-legacy-metadata.json`, `json-v2-partial-cache-warning.json`, `json-v2-unavailable-backoff.json`, and `json-v2-forward-compat.json`.
 
 The scalar `value` command has no envelope mode.
 Compact, v1 JSON, and TOON output are unchanged.

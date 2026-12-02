@@ -45,6 +45,18 @@ func TestNormalizeSourceFixtures(t *testing.T) {
 		if got := limit(t, observation, "product:chat", "product:chat_used").Value.Amount; got == nil || got.String() != "35" {
 			t.Fatalf("product used = %v", got)
 		}
+		windows := make(map[evidence.WindowID]evidence.Window, len(observation.Windows))
+		for _, window := range observation.Windows {
+			windows[window.ID] = window
+		}
+		sharedMetadata := windows["credits"].Metadata
+		if sharedMetadata == nil || sharedMetadata.Category != evidence.WindowCategoryRestriction || sharedMetadata.Applicability.Kind != evidence.ApplicabilityUnknown || sharedMetadata.Pool.Status != evidence.PoolStatusUnknown {
+			t.Fatalf("shared metadata = %+v", sharedMetadata)
+		}
+		productMetadata := windows["product:chat"].Metadata
+		if productMetadata == nil || productMetadata.ProviderIdentifier != "4" || productMetadata.Applicability.Kind != evidence.ApplicabilityProduct || productMetadata.Applicability.Subject != "4" {
+			t.Fatalf("product metadata = %+v", productMetadata)
+		}
 	})
 
 	t.Run("prepaid_integer_is_exact", func(t *testing.T) {
@@ -55,6 +67,15 @@ func TestNormalizeSourceFixtures(t *testing.T) {
 		}
 		if got := limit(t, observation, "prepaid", "prepaid_remaining").Value.Amount; got == nil || got.String() != "18446744073709551615" {
 			t.Fatalf("prepaid = %v", got)
+		}
+		var prepaid evidence.Window
+		for _, window := range observation.Windows {
+			if window.ID == "prepaid" {
+				prepaid = window
+			}
+		}
+		if prepaid.Metadata == nil || prepaid.Metadata.Category != evidence.WindowCategoryBalance || prepaid.Metadata.Applicability.Kind != evidence.ApplicabilityUnknown || prepaid.Metadata.Pool.Status != evidence.PoolStatusUnknown {
+			t.Fatalf("prepaid metadata = %+v", prepaid.Metadata)
 		}
 	})
 
@@ -198,4 +219,24 @@ func mustScan(t *testing.T, payload []byte) []wireField {
 		t.Fatal(err)
 	}
 	return fields
+}
+
+func TestNormalizeUnknownProductIdentifierKeepsApplicabilityUnknown(t *testing.T) {
+	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+	start := now.Add(-24 * time.Hour)
+	reset := now.Add(24 * time.Hour)
+	used := float32(35)
+	observation, err := normalize(quotaPayload(nil, []productFixture{{kind: 99, used: &used}}, 2, start, reset, nil), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata *evidence.WindowMetadata
+	for _, window := range observation.Windows {
+		if window.ID == "product:unknown_99" {
+			metadata = window.Metadata
+		}
+	}
+	if metadata == nil || metadata.ProviderIdentifier != "99" || metadata.Applicability.Kind != evidence.ApplicabilityUnknown {
+		t.Fatalf("unknown product metadata=%+v", metadata)
+	}
 }

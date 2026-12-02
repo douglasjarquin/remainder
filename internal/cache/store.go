@@ -146,6 +146,7 @@ func (s *Store) putLocked(binding Binding, observation evidence.Observation, exi
 		return "", err
 	}
 	_ = writeSupplementalSidecar(snapshotPath, value)
+	_ = writeWindowMetadataSidecar(snapshotPath, value)
 	return generation, nil
 }
 
@@ -289,6 +290,7 @@ func cachedResult(loaded loadedRecord, stale bool) Result {
 	value := loaded.record
 	observation := *value.Observation
 	restoreSupplementalFailures(&observation, loaded.supplementalFailures)
+	restoreWindowMetadata(&observation, loaded.windowMetadata)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}

@@ -1,0 +1,199 @@
+package cache
+
+import (
+	json "encoding/json/v2"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/douglasjarquin/remainder/internal/evidence"
+)
+
+const maxMetadataStringBytes = 512
+
+func windowMetadataSidecarPath(snapshotPath string) string {
+	return filepath.Join(filepath.Dir(snapshotPath), "window-metadata.json")
+}
+
+func hasWindowMetadata(observation *evidence.Observation) bool {
+	if observation == nil {
+		return false
+	}
+	for _, window := range observation.Windows {
+		if window.Metadata != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func windowMetadataForRecord(observation *evidence.Observation) []storedWindowMetadata {
+	if observation == nil {
+		return nil
+	}
+	metadata := make([]storedWindowMetadata, 0, len(observation.Windows))
+	for _, window := range observation.Windows {
+		item := storedWindowMetadata{ID: window.ID, Category: evidence.WindowCategoryUnknown, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
+		if window.Metadata != nil {
+			item.SourceIdentifiers = append([]string(nil), window.Metadata.SourceIdentifiers...)
+			item.ProviderIdentifier = window.Metadata.ProviderIdentifier
+			item.Category = window.Metadata.Category
+			item.Applicability = window.Metadata.Applicability
+			item.Pool = window.Metadata.Pool
+			item.Pool.JointlyLimits = append([]evidence.WindowID(nil), window.Metadata.Pool.JointlyLimits...)
+		}
+		metadata = append(metadata, item)
+	}
+	return metadata
+}
+
+func validMetadataString(value string) bool {
+	return len(value) <= maxMetadataStringBytes
+}
+
+func validStoredWindowMetadata(item storedWindowMetadata) bool {
+	switch item.Category {
+	case evidence.WindowCategoryRestriction, evidence.WindowCategoryBalance, evidence.WindowCategoryAllowance, evidence.WindowCategoryUsage, evidence.WindowCategoryUnknown:
+	default:
+		return false
+	}
+	switch item.Applicability.Kind {
+	case evidence.ApplicabilityAccount, evidence.ApplicabilityProduct, evidence.ApplicabilityFeature, evidence.ApplicabilityUnknown:
+	default:
+		return false
+	}
+	if item.Applicability.Kind == evidence.ApplicabilityUnknown && item.Applicability.Subject != "" {
+		return false
+	}
+	if item.Applicability.Kind != evidence.ApplicabilityUnknown && item.Applicability.Kind != evidence.ApplicabilityAccount && item.Applicability.Subject == "" {
+		return false
+	}
+	if !validMetadataString(item.ProviderIdentifier) || !validMetadataString(item.Applicability.Subject) || !validMetadataString(item.Pool.ID) {
+		return false
+	}
+	if len(item.SourceIdentifiers) > 8 {
+		return false
+	}
+	for _, identifier := range item.SourceIdentifiers {
+		if identifier == "" || !validMetadataString(identifier) {
+			return false
+		}
+	}
+	switch item.Pool.Status {
+	case evidence.PoolStatusUnknown:
+		return item.Pool.ID == "" && len(item.Pool.JointlyLimits) == 0
+	case evidence.PoolStatusEstablished:
+		return item.Pool.ID != ""
+	default:
+		return false
+	}
+}
+
+func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindowMetadata {
+	if value.Generation == "" || value.Observation == nil || len(value.Observation.Windows) == 0 {
+		return nil
+	}
+	path := windowMetadataSidecarPath(snapshotPath)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes || info.Mode().Perm()&0o077 != 0 {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	if err != nil || len(data) > maxRecordBytes {
+		return nil
+	}
+	var sidecar windowMetadataSidecar
+	if err := json.Unmarshal(data, &sidecar, json.RejectUnknownMembers(true), json.WithUnmarshalers(durationUnmarshalers)); err != nil {
+		return nil
+	}
+	observation := value.Observation
+	bound := sidecar.SchemaVersion == recordVersion && sidecar.BindingHash == value.BindingHash && sidecar.Generation == value.Generation && sidecar.Provider == observation.Provider && sidecar.ObservedAt.Equal(observation.ObservedAt) && sidecar.WindowCount == len(observation.Windows)
+	if !bound || len(sidecar.Windows) == 0 || len(sidecar.Windows) > len(observation.Windows) {
+		return nil
+	}
+	ids := make(map[evidence.WindowID]struct{}, len(observation.Windows))
+	for _, window := range observation.Windows {
+		ids[window.ID] = struct{}{}
+	}
+	seen := make(map[evidence.WindowID]struct{}, len(sidecar.Windows))
+	for _, item := range sidecar.Windows {
+		if item.ID == "" || !validStoredWindowMetadata(item) {
+			return nil
+		}
+		if _, exists := ids[item.ID]; !exists {
+			return nil
+		}
+		if _, duplicate := seen[item.ID]; duplicate {
+			return nil
+		}
+		seen[item.ID] = struct{}{}
+		jointlySeen := make(map[evidence.WindowID]struct{}, len(item.Pool.JointlyLimits))
+		for _, jointly := range item.Pool.JointlyLimits {
+			if _, exists := ids[jointly]; !exists {
+				return nil
+			}
+			if _, duplicate := jointlySeen[jointly]; duplicate {
+				return nil
+			}
+			jointlySeen[jointly] = struct{}{}
+		}
+	}
+	return sidecar.Windows
+}
+
+func writeWindowMetadataSidecar(snapshotPath string, value record) error {
+	path := windowMetadataSidecarPath(snapshotPath)
+	if !hasWindowMetadata(value.Observation) {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	sidecar := windowMetadataSidecar{
+		SchemaVersion: recordVersion,
+		BindingHash:   value.BindingHash,
+		Generation:    value.Generation,
+		Provider:      value.Observation.Provider,
+		ObservedAt:    value.Observation.ObservedAt,
+		WindowCount:   len(value.Observation.Windows),
+		Windows:       windowMetadataForRecord(value.Observation),
+	}
+	data, err := json.Marshal(sidecar, json.Deterministic(true), json.WithMarshalers(durationMarshalers))
+	if err != nil {
+		return err
+	}
+	return writeAtomic0600(path, data, "window metadata sidecar")
+}
+
+func restoreWindowMetadata(observation *evidence.Observation, metadata []storedWindowMetadata) {
+	if len(metadata) == 0 {
+		return
+	}
+	byID := make(map[evidence.WindowID]storedWindowMetadata, len(metadata))
+	for _, item := range metadata {
+		byID[item.ID] = item
+	}
+	observation.Windows = append([]evidence.Window(nil), observation.Windows...)
+	for index, window := range observation.Windows {
+		item, exists := byID[window.ID]
+		if !exists {
+			continue
+		}
+		metadata := &evidence.WindowMetadata{
+			SourceIdentifiers:  append([]string(nil), item.SourceIdentifiers...),
+			ProviderIdentifier: item.ProviderIdentifier,
+			Category:           item.Category,
+			Applicability:      item.Applicability,
+			Pool:               item.Pool,
+		}
+		metadata.Pool.JointlyLimits = append([]evidence.WindowID(nil), item.Pool.JointlyLimits...)
+		observation.Windows[index].Metadata = metadata
+	}
+}

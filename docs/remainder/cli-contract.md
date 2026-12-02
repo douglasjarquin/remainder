@@ -59,6 +59,26 @@ Machine consumers should use stdout diagnostics rather than scraping stderr.
 
 The observation records last-observed account identity separately from freshness and credential binding.
 
+## JSON v2 source context metadata
+
+When observations are present, the envelope adds `observation_metadata`, an array aligned by index with `observations`.
+Each entry repeats `provider`, `profile`, and `observed_at`, then adds `source_binding` and `windows`.
+The embedded v1 observations remain authoritative for timestamps, units, values, windows, account identity, freshness, and outcome; consumers must not treat metadata as a replacement observation schema.
+
+`source_binding.status` is `established` only when the existing cache-binding path established the selected local source context.
+Its `reference` is an opaque `sbv1_` value whose only supported comparisons are equality and inequality.
+The same selected context produces the same reference on live and cache-hit paths.
+A different selected source or credential revision produces a distinct reference, while `unknown` means no reference is available.
+The reference is not a provider account ID, does not prove remote account ownership, and is not safe to use as a cache key, credential fingerprint, secret, or cross-machine identity.
+It intentionally changes when the underlying local binding inputs change; consumers must not parse it or expect stability across Remainder versions beyond the documented `sbv1` semantics.
+
+The `windows` object is keyed by existing selected window IDs.
+Every entry explicitly reports `category`, `applicability`, and `pool`, with `unknown` preserved when evidence is missing.
+`applicability.execution` is currently always `unknown`; operator or template mappings are consumer-owned facts and must remain separate from provider-proven metadata.
+`pool.status` `established` is emitted only for evidence-backed shared-pool or jointly limiting relationships; the current provider slice does not establish one.
+Detailed provider evidence and conservative cache-sidecar behavior are defined in [Providers and formats](providers.md#source-binding-and-window-metadata).
+Versioned examples include `json-v2-source-context.json` for a live/cache metadata round trip and `json-v2-legacy-metadata.json` for an old cache record whose facts remain unknown.
+
 ## All providers
 
 Use `--all` to read the fixed default Codex, Claude, Grok, and Devin contexts concurrently, followed by Cursor on Linux and macOS.

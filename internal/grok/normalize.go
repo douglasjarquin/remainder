@@ -55,6 +55,7 @@ func normalize(payload []byte, now time.Time) (evidence.Observation, error) {
 		if err != nil {
 			return evidence.Observation{}, err
 		}
+		window.Metadata = grokMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_1"}, "", evidence.WindowCategoryRestriction, evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown})
 		windows = append(windows, window)
 		partial = partial || unknown
 	}
@@ -90,6 +91,12 @@ func normalize(payload []byte, now time.Time) (evidence.Observation, error) {
 		if err != nil {
 			return evidence.Observation{}, err
 		}
+		providerID := strconv.FormatUint(kind, 10)
+		applicability := evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}
+		if _, known := productNames[kind]; known && kind != 0 {
+			applicability = evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: providerID}
+		}
+		window.Metadata = grokMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, providerID, evidence.WindowCategoryRestriction, applicability)
 		windows = append(windows, window)
 		partial = partial || unknown
 	}
@@ -108,7 +115,7 @@ func normalize(payload []byte, now time.Time) (evidence.Observation, error) {
 		if hasBalance {
 			value = integerValue(balance)
 		}
-		windows = append(windows, evidence.Window{ID: "prepaid", Scope: evidence.ScopeAccount, Unit: "credits", Limits: []evidence.Limit{{ID: "prepaid_remaining", Field: evidence.FieldRemaining, Value: value}}})
+		windows = append(windows, evidence.Window{ID: "prepaid", Scope: evidence.ScopeAccount, Unit: "credits", Limits: []evidence.Limit{{ID: "prepaid_remaining", Field: evidence.FieldRemaining, Value: value}}, Metadata: grokMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_12"}, "", evidence.WindowCategoryBalance, evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown})})
 	}
 	if len(windows) == 0 {
 		return evidence.Observation{}, errors.New("Grok quota response has no entitlements")
@@ -175,4 +182,8 @@ func integerValue(value uint64) evidence.Value {
 		state = evidence.ValueZero
 	}
 	return evidence.Value{State: state, Amount: &number}
+}
+
+func grokMetadata(sourceIdentifiers []string, providerID string, category evidence.WindowCategory, applicability evidence.WindowApplicability) *evidence.WindowMetadata {
+	return &evidence.WindowMetadata{SourceIdentifiers: sourceIdentifiers, ProviderIdentifier: providerID, Category: category, Applicability: applicability, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
 }

@@ -35,11 +35,124 @@ type resultDiagnostic struct {
 	Message         string            `json:"message"`
 }
 
+type resultSourceBinding struct {
+	Status    string `json:"status"`
+	Reference string `json:"reference,omitempty"`
+}
+
+type resultApplicability struct {
+	Kind      evidence.ApplicabilityKind `json:"kind"`
+	Subject   string                     `json:"subject,omitempty"`
+	Execution string                     `json:"execution"`
+}
+
+type resultPool struct {
+	Status        evidence.PoolStatus `json:"status"`
+	ID            string              `json:"id,omitempty"`
+	JointlyLimits []evidence.WindowID `json:"jointly_limits,omitempty"`
+}
+
+type resultWindowMetadata struct {
+	SourceIdentifiers  []string                `json:"source_identifiers,omitempty"`
+	ProviderIdentifier string                  `json:"provider_identifier,omitempty"`
+	Category           evidence.WindowCategory `json:"category"`
+	Applicability      resultApplicability     `json:"applicability"`
+	Pool               resultPool              `json:"pool"`
+}
+
+type resultObservationMetadata struct {
+	Provider      evidence.Provider                          `json:"provider"`
+	Profile       evidence.Profile                           `json:"profile"`
+	ObservedAt    string                                     `json:"observed_at"`
+	SourceBinding resultSourceBinding                        `json:"source_binding"`
+	Windows       map[evidence.WindowID]resultWindowMetadata `json:"windows"`
+}
+
 type resultEnvelopeV2 struct {
-	SchemaVersion string             `json:"schema_version"`
-	Outcome       evidence.Outcome   `json:"outcome"`
-	Observations  []jsontext.Value   `json:"observations"`
-	Diagnostics   []resultDiagnostic `json:"diagnostics"`
+	SchemaVersion       string                      `json:"schema_version"`
+	Outcome             evidence.Outcome            `json:"outcome"`
+	Observations        []jsontext.Value            `json:"observations"`
+	ObservationMetadata []resultObservationMetadata `json:"observation_metadata,omitempty"`
+	Diagnostics         []resultDiagnostic          `json:"diagnostics"`
+}
+
+func resultMetadata(observations []evidence.Observation) []resultObservationMetadata {
+	if len(observations) == 0 {
+		return nil
+	}
+	metadata := make([]resultObservationMetadata, 0, len(observations))
+	for _, observation := range observations {
+		binding := resultSourceBinding{Status: "unknown"}
+		if observation.SourceBinding.Reference != "" {
+			binding = resultSourceBinding{Status: "established", Reference: observation.SourceBinding.Reference}
+		}
+		item := resultObservationMetadata{
+			Provider:      observation.Provider,
+			Profile:       observation.Profile,
+			ObservedAt:    observation.ObservedAt.UTC().Format(time.RFC3339Nano),
+			SourceBinding: binding,
+			Windows:       make(map[evidence.WindowID]resultWindowMetadata, len(observation.Windows)),
+		}
+		for _, window := range observation.Windows {
+			item.Windows[window.ID] = metadataForWindow(window)
+		}
+		metadata = append(metadata, item)
+	}
+	return metadata
+}
+
+func metadataForWindow(window evidence.Window) resultWindowMetadata {
+	result := resultWindowMetadata{
+		Category:      evidence.WindowCategoryUnknown,
+		Applicability: resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"},
+		Pool:          resultPool{Status: evidence.PoolStatusUnknown},
+	}
+	if window.Metadata == nil {
+		return result
+	}
+	metadata := window.Metadata
+	for _, identifier := range metadata.SourceIdentifiers {
+		if identifier != "" && len(identifier) <= 512 {
+			result.SourceIdentifiers = append(result.SourceIdentifiers, identifier)
+		}
+	}
+	if len(metadata.ProviderIdentifier) <= 512 {
+		result.ProviderIdentifier = metadata.ProviderIdentifier
+	}
+	if validWindowCategory(metadata.Category) {
+		result.Category = metadata.Category
+	}
+	if validApplicabilityKind(metadata.Applicability.Kind) && len(metadata.Applicability.Subject) <= 512 {
+		result.Applicability = resultApplicability{Kind: metadata.Applicability.Kind, Subject: metadata.Applicability.Subject, Execution: "unknown"}
+		if result.Applicability.Kind == evidence.ApplicabilityUnknown || result.Applicability.Kind == evidence.ApplicabilityAccount {
+			result.Applicability.Subject = ""
+		}
+		if result.Applicability.Kind != evidence.ApplicabilityUnknown && result.Applicability.Kind != evidence.ApplicabilityAccount && result.Applicability.Subject == "" {
+			result.Applicability = resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}
+		}
+	}
+	if metadata.Pool.Status == evidence.PoolStatusEstablished && metadata.Pool.ID != "" && len(metadata.Pool.ID) <= 512 {
+		result.Pool = resultPool{Status: evidence.PoolStatusEstablished, ID: metadata.Pool.ID, JointlyLimits: append([]evidence.WindowID(nil), metadata.Pool.JointlyLimits...)}
+	}
+	return result
+}
+
+func validWindowCategory(category evidence.WindowCategory) bool {
+	switch category {
+	case evidence.WindowCategoryRestriction, evidence.WindowCategoryBalance, evidence.WindowCategoryAllowance, evidence.WindowCategoryUsage, evidence.WindowCategoryUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+func validApplicabilityKind(kind evidence.ApplicabilityKind) bool {
+	switch kind {
+	case evidence.ApplicabilityAccount, evidence.ApplicabilityProduct, evidence.ApplicabilityFeature, evidence.ApplicabilityUnknown:
+		return true
+	default:
+		return false
+	}
 }
 
 func writeResultV2(writer io.Writer, observations []evidence.Observation, diagnostics []resultDiagnostic, outcome evidence.Outcome) error {
@@ -65,7 +178,7 @@ func renderResultV2(observations []evidence.Observation, diagnostics []resultDia
 	if diagnostics == nil {
 		diagnostics = []resultDiagnostic{}
 	}
-	encoded, err := json.Marshal(resultEnvelopeV2{SchemaVersion: "v2", Outcome: outcome, Observations: raw, Diagnostics: diagnostics}, json.Deterministic(true))
+	encoded, err := json.Marshal(resultEnvelopeV2{SchemaVersion: "v2", Outcome: outcome, Observations: raw, ObservationMetadata: resultMetadata(observations), Diagnostics: diagnostics}, json.Deterministic(true))
 	if err != nil {
 		return nil, fmt.Errorf("render JSON v2: %w", err)
 	}

@@ -80,6 +80,11 @@ This matches [quota-axi's formula and status meanings at pinned revision `d31902
 Account, model, short-window, unknown, zero, and unlimited constraints remain separate.
 No minimum is selected across incomparable units or pools, and credits are not added to included allowance.
 
+JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
+The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
+Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved separately from sanitized window IDs with unknown execution applicability.
+Consumers must keep operator-declared template relationships outside Remainder and must not treat provider product labels or identical units as joint spendable pools.
+
 ## Gotchas and manual gaps
 
 The observation records last-observed account identity separately from freshness and binding.
@@ -90,7 +95,7 @@ Cached evidence does not prove current login or an unobserved remote revocation.
 An observed 401/403 or account mismatch blocks stale fallback until a successful refresh replaces the record or the source binding changes.
 
 The cache root is `os.UserCacheDir()/remainder/v1/<binding-hash>/`.
-Directories use mode `0700`, records and the never-unlinked stable lock use `0600`, records are bounded, and replacement uses a synced same-directory temporary file plus atomic rename.
+Directories use mode `0700`, records, additive metadata sidecars, and the never-unlinked stable lock use `0600`, records are bounded, and replacement uses a synced same-directory temporary file plus atomic rename.
 Credential values, raw auth payloads, and absolute auth paths are not serialized.
 
 A consumer presentation cache adds to the age of Remainder's original observation.

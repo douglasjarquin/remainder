@@ -35,6 +35,25 @@ type supplementalFailure struct {
 	ProviderRetryAt *time.Time  `json:"provider_retry_at,omitempty"`
 }
 
+type windowMetadataSidecar struct {
+	SchemaVersion string                 `json:"schema_version"`
+	BindingHash   string                 `json:"binding"`
+	Generation    string                 `json:"generation"`
+	Provider      evidence.Provider      `json:"provider"`
+	ObservedAt    time.Time              `json:"observed_at"`
+	WindowCount   int                    `json:"window_count"`
+	Windows       []storedWindowMetadata `json:"windows"`
+}
+
+type storedWindowMetadata struct {
+	ID                 evidence.WindowID            `json:"id"`
+	SourceIdentifiers  []string                     `json:"source_identifiers,omitempty"`
+	ProviderIdentifier string                       `json:"provider_identifier,omitempty"`
+	Category           evidence.WindowCategory      `json:"category"`
+	Applicability      evidence.WindowApplicability `json:"applicability"`
+	Pool               evidence.WindowPool          `json:"pool"`
+}
+
 type recordState uint8
 
 const (
@@ -48,6 +67,7 @@ const (
 type loadedRecord struct {
 	record               record
 	supplementalFailures []supplementalFailure
+	windowMetadata       []storedWindowMetadata
 	state                recordState
 	err                  error
 }
