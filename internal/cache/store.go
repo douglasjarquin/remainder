@@ -206,14 +206,28 @@ func served(loaded loadedRecord, outcome decision) (Result, error, bool) {
 	case decisionServeCached:
 		return cachedResult(loaded.record, false), nil, true
 	case decisionServeStale:
-		return cachedResult(loaded.record, true), nil, true
+		return staleResult(loaded.record), nil, true
 	case decisionBackedOff:
-		return Result{}, &BackoffError{RetryAt: *loaded.record.RetryAt}, true
+		retryAt := *loaded.record.RetryAt
+		return Result{FailureKind: loaded.record.LastFailure, RetryAt: &retryAt}, &BackoffError{RetryAt: retryAt}, true
 	case decisionCacheOnlyMiss:
 		return Result{}, cachedOnlyError(loaded), true
 	default:
 		return Result{}, nil, false
 	}
+}
+
+func staleResult(value record) Result {
+	result := cachedResult(value, true)
+	if value.LastFailure != FailureNone {
+		result.FailureKind = value.LastFailure
+	}
+	if value.RetryAt != nil {
+		retryAt := *value.RetryAt
+		result.RetryAt = &retryAt
+		result.CollectionError = &BackoffError{RetryAt: retryAt}
+	}
+	return result
 }
 
 func cachedResult(value record, stale bool) Result {

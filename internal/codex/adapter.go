@@ -148,7 +148,7 @@ func (a Adapter) fetch(ctx context.Context, endpoint string, credentials credent
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return evidence.Observation{}, true, &cache.FetchError{Kind: cache.FailureRevoked, Err: errors.New("Codex authentication was rejected")}
 	case http.StatusTooManyRequests:
-		return evidence.Observation{}, false, &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Codex quota endpoint is rate limited")}
+		return evidence.Observation{}, false, &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Codex quota endpoint is rate limited")}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return evidence.Observation{}, true, &cache.FetchError{Kind: cache.FailureTransient, Err: fmt.Errorf("Codex quota endpoint returned HTTP %d", response.StatusCode)}

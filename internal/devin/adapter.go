@@ -190,7 +190,7 @@ func (a Adapter) statusFailure(response *http.Response, body []byte) error {
 	case "unauthenticated", "permission_denied", "invalid_argument":
 		return &cache.FetchError{Kind: cache.FailureRevoked, Err: errors.New("Devin authentication was rejected")}
 	case "resource_exhausted":
-		return &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Devin quota endpoint is rate limited")}
+		return &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Devin quota endpoint is rate limited")}
 	case "unavailable", "deadline_exceeded", "internal", "aborted", "data_loss", "unknown":
 		return &cache.FetchError{Kind: cache.FailureTransient, Err: fmt.Errorf("Devin quota endpoint returned %s", code)}
 	}
@@ -198,7 +198,7 @@ func (a Adapter) statusFailure(response *http.Response, body []byte) error {
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return &cache.FetchError{Kind: cache.FailureRevoked, Err: errors.New("Devin authentication was rejected")}
 	case http.StatusTooManyRequests:
-		return &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Devin quota endpoint is rate limited")}
+		return &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Devin quota endpoint is rate limited")}
 	default:
 		return &cache.FetchError{Kind: cache.FailureTransient, Err: fmt.Errorf("Devin quota endpoint returned HTTP %d", response.StatusCode)}
 	}

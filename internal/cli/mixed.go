@@ -186,6 +186,9 @@ func assembleMixed(results []collectionResult, requests []evidence.Request, opts
 			diagnostics = append(diagnostics, diagnosticForError(request, result.Err, result.Result))
 			continue
 		}
+		if result.Result.CollectionError != nil {
+			diagnostics = append(diagnostics, diagnosticForError(request, result.Result.CollectionError, result.Result))
+		}
 		observation := result.Result.Observation
 		if observation.Outcome == evidence.OutcomeUnavailable {
 			failures = append(failures, failureFor(request, ErrUnavailable))

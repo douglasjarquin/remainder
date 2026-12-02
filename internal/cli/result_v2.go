@@ -29,6 +29,7 @@ type resultDiagnostic struct {
 	Scope           string            `json:"scope,omitempty"`
 	Provider        evidence.Provider `json:"provider,omitempty"`
 	Profile         evidence.Profile  `json:"profile,omitempty"`
+	FailureKind     string            `json:"failure_kind,omitempty"`
 	RetryAt         *string           `json:"retry_at,omitempty"`
 	ProviderRetryAt *string           `json:"provider_retry_at,omitempty"`
 	Message         string            `json:"message"`
@@ -47,7 +48,7 @@ func writeResultV2(writer io.Writer, observations []evidence.Observation, diagno
 		return err
 	}
 	if _, err := writer.Write(append(encoded, '\n')); err != nil {
-		return fmt.Errorf("write JSON v2: %w", err)
+		return errors.New("unable to write output")
 	}
 	return nil
 }
@@ -127,7 +128,21 @@ func cacheWarningDiagnostic(request evidence.Request, warning cache.Warning) res
 	if warning == cache.WarningStorageUnavailable {
 		message = string(cache.WarningStorageUnavailable)
 	}
-	return resultDiagnostic{Category: diagnosticCacheWarning, Origin: "cache", Scope: "storage", Provider: request.Provider, Profile: request.Profile, Message: message}
+	provider, profile := diagnosticSelector(request)
+	return resultDiagnostic{Category: diagnosticCacheWarning, Origin: "cache", Scope: "storage", Provider: provider, Profile: profile, Message: message}
+}
+
+func diagnosticSelector(request evidence.Request) (evidence.Provider, evidence.Profile) {
+	var provider evidence.Provider
+	switch request.Provider {
+	case "codex", "claude", "grok", "cursor", "devin", "antigravity":
+		provider = request.Provider
+	}
+	var profile evidence.Profile
+	if request.Profile == "default" {
+		profile = request.Profile
+	}
+	return provider, profile
 }
 
 func observationFailureDiagnostics(observation evidence.Observation) []resultDiagnostic {
@@ -139,7 +154,8 @@ func observationFailureDiagnostics(observation evidence.Observation) []resultDia
 }
 
 func diagnosticForError(request evidence.Request, err error, result cache.Result) resultDiagnostic {
-	diagnostic := resultDiagnostic{Category: diagnosticUnknown, Origin: "cli", Scope: "collection", Provider: request.Provider, Profile: request.Profile, Message: "unclassified failure"}
+	provider, profile := diagnosticSelector(request)
+	diagnostic := resultDiagnostic{Category: diagnosticUnknown, Origin: "cli", Scope: "collection", Provider: provider, Profile: profile, Message: "unclassified failure"}
 	switch {
 	case errors.Is(err, context.Canceled):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticCancellation, "cli", "operation", "operation canceled"
@@ -170,6 +186,20 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 		diagnostic.ProviderRetryAt = formatDiagnosticTime(*result.ProviderRetryAt)
 	} else if fetch, ok := errors.AsType[*cache.FetchError](err); ok && !fetch.RetryAt.IsZero() {
 		diagnostic.ProviderRetryAt = formatDiagnosticTime(fetch.RetryAt)
+	}
+	if diagnostic.Category == diagnosticQuotaCollectionFailure {
+		kind := result.FailureKind
+		if kind == cache.FailureNone {
+			if fetch, ok := errors.AsType[*cache.FetchError](err); ok {
+				kind = fetch.Kind
+			}
+		}
+		if kind != cache.FailureNone {
+			diagnostic.FailureKind = string(kind)
+		}
+		if fetch, ok := errors.AsType[*cache.FetchError](err); ok && fetch.Detail != "" {
+			diagnostic.FailureKind = fetch.Detail
+		}
 	}
 	return diagnostic
 }

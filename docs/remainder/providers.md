@@ -49,6 +49,9 @@ Remainder never invents account, source, window, or observation facts for a prov
 A diagnostic has required `category`, `origin`, and `message` strings.
 It adds `provider` and `profile` when they are known, `scope` when a narrower scope is known, and retry timestamps when they apply.
 The stable categories are `quota_collection_failure`, `invalid_selection`, `cancellation`, `cache_warning`, and `unknown`.
+A quota-collection diagnostic can add optional `failure_kind` when the provider or cache supplied a typed failure.
+Stable cache-treatment kinds are `revoked`, `transient`, `permanent`, and `account_mismatch`; a typed rate-limit failure uses the more specific `rate_limited` while keeping the existing transient retry policy.
+Provider-specific status handling is preserved, so one provider's forbidden response can be revoked while another's remains transient.
 `unknown` is explicit and is not collapsed into another category.
 `origin` identifies the broad decision owner (`provider`, `cache`, or `cli`), while `scope` names the narrower operation or evidence scope.
 Messages are sanitized human context only; they are not stable machine keys and never intentionally contain tokens, cookies, credential paths, raw provider response bodies, or raw error chains.

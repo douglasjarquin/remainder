@@ -53,5 +53,6 @@ Use `--all` to read the fixed default Codex, Claude, Grok, and Devin contexts co
 The platform controls this fixed list; it does not inspect credentials to choose providers.
 It cannot be combined with provider, profile, or account flags and does not discover profiles.
 Mixed JSON contains separate observations and provider-scoped failures; compact output remains one line.
-A provider failure preserves other usable observations with exit 3; no usable observations produces exit 1 and empty stdout.
+A provider failure preserves other usable observations with exit 3; no usable observations produces exit 1.
+Total failure leaves stdout empty for compact, v1 JSON, and TOON output, while `--format json-v2` writes the documented unavailable envelope before exit 1.
 Max-age is judged once, when the cache serves a hit, so a cached observation stays in the report with its original timestamp however long another provider takes.

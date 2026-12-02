@@ -146,7 +146,7 @@ func (a Adapter) fetchJSON(ctx context.Context, endpoint, token string, target a
 	case http.StatusUnauthorized:
 		return &cache.FetchError{Kind: cache.FailureRevoked, Err: errors.New("Claude authentication was rejected")}
 	case http.StatusTooManyRequests:
-		return &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Claude quota endpoint is rate limited")}
+		return &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Claude quota endpoint is rate limited")}
 	case http.StatusForbidden:
 		return &cache.FetchError{Kind: cache.FailureTransient, Err: errors.New("Claude quota endpoint returned HTTP 403")}
 	}

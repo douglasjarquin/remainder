@@ -11,10 +11,13 @@ import (
 	"github.com/douglasjarquin/remainder/internal/evidence"
 )
 
+const FailureDetailRateLimited = "rate_limited"
+
 // FetchError is a provider collection failure tagged with how the cache
 // treats it. Providers build it where they detect the failure.
 type FetchError struct {
 	Kind    FailureKind
+	Detail  string
 	RetryAt time.Time
 	Err     error
 }

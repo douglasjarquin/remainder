@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -16,7 +18,11 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 	detail := observeDetailed(cmd, adapter, request, opts.cachePolicy, opts.cacheSet)
 	diagnostics := diagnosticsForDetail(request, detail)
 	if detail.err != nil {
-		return writeV2Failure(detail.err, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
+		observations, outcome := canceledObservations(detail)
+		if len(observations) != 0 {
+			diagnostics = append(diagnostics, observationFailureDiagnostics(observations[0])...)
+		}
+		return writeV2Failure(detail.err, cmd.OutOrStdout(), opts, observations, diagnostics, outcome)
 	}
 	observation := detail.observation
 	if observation.Outcome == evidence.OutcomeUnavailable {
@@ -68,6 +74,17 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 		}
 	}
 	return partialError(observation)
+}
+
+func canceledObservations(detail observationDetail) ([]evidence.Observation, evidence.Outcome) {
+	if !errors.Is(detail.err, context.Canceled) {
+		return nil, evidence.OutcomeUnavailable
+	}
+	outcome := detail.observation.Outcome
+	if outcome != evidence.OutcomeComplete && outcome != evidence.OutcomePartial {
+		return nil, evidence.OutcomeUnavailable
+	}
+	return []evidence.Observation{detail.observation}, outcome
 }
 
 func partialError(observation evidence.Observation) error {

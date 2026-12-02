@@ -108,7 +108,7 @@ func grpcStatusError(value, message string) error {
 		}
 		return &cache.FetchError{Kind: cache.FailureTransient, Err: errors.New("Grok quota RPC failed")}
 	case 8:
-		return &cache.FetchError{Kind: cache.FailureTransient, Err: errors.New("Grok quota endpoint is rate limited")}
+		return &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, Err: errors.New("Grok quota endpoint is rate limited")}
 	default:
 		return &cache.FetchError{Kind: cache.FailureTransient, Err: errors.New("Grok quota RPC failed")}
 	}

@@ -8,7 +8,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -38,6 +41,7 @@ type v2EnvelopeFixture struct {
 		Profile         string `json:"profile"`
 		RetryAt         string `json:"retry_at"`
 		ProviderRetryAt string `json:"provider_retry_at"`
+		FailureKind     string `json:"failure_kind"`
 		Message         string `json:"message"`
 	} `json:"diagnostics"`
 }
@@ -52,6 +56,92 @@ func decodeV2Envelope(t *testing.T, output string) v2EnvelopeFixture {
 		t.Fatalf("invalid envelope: %s", output)
 	}
 	return envelope
+}
+
+type v2CacheFixtureAdapter struct {
+	result cache.Result
+	err    error
+	calls  int
+}
+
+func (a *v2CacheFixtureAdapter) Observe(context.Context, evidence.Request) (evidence.Observation, error) {
+	a.calls++
+	return a.result.Observation, a.err
+}
+
+func (a *v2CacheFixtureAdapter) ObserveWithCache(context.Context, evidence.Request, cache.Policy) (cache.Result, error) {
+	a.calls++
+	return a.result, a.err
+}
+
+func publishedFixtureObservation(now time.Time) evidence.Observation {
+	amount := evidence.JSONNumber("80")
+	return evidence.Observation{
+		SchemaVersion: evidence.SchemaV1,
+		Provider:      "codex",
+		Profile:       "default",
+		Account:       evidence.AccountIdentity{LastObserved: "acct-example", Binding: evidence.IdentityVerified},
+		Source:        evidence.SourceIdentity{Kind: "native_file_http", Name: "codex_auth_json"},
+		ObservedAt:    now,
+		Freshness:     evidence.FreshFresh,
+		Outcome:       evidence.OutcomeComplete,
+		Windows: []evidence.Window{
+			{ID: "weekly", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "weekly_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}},
+		},
+	}
+}
+
+func runPublishedFixtureScenario(t *testing.T, name string) string {
+	t.Helper()
+	now := fixedCLINow()
+	var adapter Adapter
+	switch name {
+	case "json-v2-complete.json":
+		adapter = &fixtureAdapter{observation: publishedFixtureObservation(now)}
+	case "json-v2-partial-cache-warning.json":
+		observation := publishedFixtureObservation(now)
+		observation.Outcome = evidence.OutcomePartial
+		observation.Windows = nil
+		observation.Failures = []evidence.Failure{{Scope: "model", Message: "source field unavailable"}}
+		adapter = &v2CacheFixtureAdapter{result: cache.Result{Observation: observation, Warning: cache.WarningStorageUnavailable}}
+	case "json-v2-unavailable-backoff.json":
+		retryAt := now.Add(30 * time.Second)
+		adapter = &v2CacheFixtureAdapter{result: cache.Result{FailureKind: cache.FailureTransient, RetryAt: &retryAt}, err: &cache.BackoffError{RetryAt: retryAt}}
+	default:
+		t.Fatalf("unknown fixture %q", name)
+	}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+	if stdout.Len() == 0 {
+		t.Fatalf("%s code=%d stderr=%q", name, code, stderr.String())
+	}
+	return stdout.String()
+}
+
+func decodePublishedJSON(t *testing.T, content string) any {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(content))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		t.Fatalf("decode JSON: %v\n%s", err, content)
+	}
+	return value
+}
+
+func TestExecuteJSONV2_publishedFixturesMatchDeterministicCLIOutput(t *testing.T) {
+	for _, name := range []string{"json-v2-complete.json", "json-v2-partial-cache-warning.json", "json-v2-unavailable-backoff.json"} {
+		t.Run(name, func(t *testing.T) {
+			content, err := os.ReadFile("../../docs/remainder/fixtures/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual := runPublishedFixtureScenario(t, name)
+			if !reflect.DeepEqual(decodePublishedJSON(t, actual), decodePublishedJSON(t, string(content))) {
+				t.Fatalf("fixture mismatch\nactual: %s\nfixture: %s", actual, content)
+			}
+		})
+	}
 }
 
 func TestExecuteJSONV2_completeAndCompleteWithZero(t *testing.T) {
@@ -137,7 +227,7 @@ func TestExecuteJSONV2_invalidSelectionAndValueContract(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"--provider=other", "--profile=default", "--format=json-v2"}, &stdout, &stderr, "test", fixedCLINow(), adapter)
 	envelope := decodeV2Envelope(t, stdout.String())
-	if code != 2 || envelope.Outcome != "unavailable" || len(envelope.Diagnostics) != 1 || envelope.Diagnostics[0].Category != diagnosticInvalidSelection || envelope.Diagnostics[0].Provider != "other" {
+	if code != 2 || envelope.Outcome != "unavailable" || len(envelope.Diagnostics) != 1 || envelope.Diagnostics[0].Category != diagnosticInvalidSelection || envelope.Diagnostics[0].Provider != "" {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 
@@ -168,6 +258,211 @@ func TestExecuteJSONV2_cancellationAfterFormatSelection(t *testing.T) {
 	envelope := decodeV2Envelope(t, stdout.String())
 	if code != 130 || adapter.calls != 1 || envelope.Outcome != "unavailable" || len(envelope.Diagnostics) != 1 || envelope.Diagnostics[0].Category != diagnosticCancellation {
 		t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, adapter.calls, stdout.String(), stderr.String())
+	}
+}
+
+type v2CancelSuccessAdapter struct {
+	cancel      context.CancelFunc
+	observation evidence.Observation
+	calls       int
+}
+
+func (a *v2CancelSuccessAdapter) Observe(ctx context.Context, _ evidence.Request) (evidence.Observation, error) {
+	a.calls++
+	a.cancel()
+	return a.observation, nil
+}
+
+func (a *v2CancelSuccessAdapter) ObserveWithCache(context.Context, evidence.Request, cache.Policy) (cache.Result, error) {
+	panic("cache must be bypassed by --cache=off")
+}
+
+func TestExecuteJSONV2_cancellationAfterUsableCollectionTakesPrecedence(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		outcome evidence.Outcome
+	}{
+		{"complete", evidence.OutcomeComplete},
+		{"partial", evidence.OutcomePartial},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := fixedCLINow()
+			observation := providerObservation(now, "codex")
+			observation.Outcome = test.outcome
+			ctx, cancel := context.WithCancel(t.Context())
+			adapter := &v2CancelSuccessAdapter{cancel: cancel, observation: observation}
+			var stdout, stderr bytes.Buffer
+			code := executeWithAdapterAt(ctx, []string{"--provider=codex", "--profile=default", "--cache=off", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+			envelope := decodeV2Envelope(t, stdout.String())
+			if code != 130 || adapter.calls != 1 || envelope.Outcome != string(test.outcome) || len(envelope.Observations) != 1 || len(envelope.Diagnostics) != 1 || envelope.Diagnostics[0].Category != diagnosticCancellation {
+				t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, adapter.calls, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+type cancelingMixedAdapter struct {
+	mixedFixtureAdapter
+	cancel context.CancelFunc
+}
+
+func (a *cancelingMixedAdapter) ObserveAll(ctx context.Context, requests []evidence.Request, policy cache.Policy) []collectionResult {
+	a.cancel()
+	return a.mixedFixtureAdapter.ObserveAll(ctx, requests, policy)
+}
+
+func TestExecuteJSONV2_mixedCancellationTakesPrecedenceOverPartial(t *testing.T) {
+	now := fixedCLINow()
+	ctx, cancel := context.WithCancel(t.Context())
+	adapter := &cancelingMixedAdapter{cancel: cancel, mixedFixtureAdapter: mixedFixtureAdapter{results: []collectionResult{
+		{Request: evidence.Request{Provider: "codex", Profile: "default"}, Result: cache.Result{Observation: providerObservation(now, "codex")}},
+		{Request: evidence.Request{Provider: "claude", Profile: "default"}, Err: errors.New("private failure")},
+		{Request: evidence.Request{Provider: "grok", Profile: "default"}, Result: cache.Result{Observation: providerObservation(now, "grok")}},
+	}}}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(ctx, []string{"--all", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+	envelope := decodeV2Envelope(t, stdout.String())
+	if code != 130 || envelope.Outcome != "partial" || len(envelope.Observations) == 0 || len(envelope.Diagnostics) == 0 || envelope.Diagnostics[len(envelope.Diagnostics)-1].Category != diagnosticCancellation {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestExecuteJSONV2_staleFallbackRepeatsEffectiveRetryDeadlineWithoutRefetch(t *testing.T) {
+	now := fixedCLINow()
+	var status atomic.Int32
+	var requests atomic.Int32
+	status.Store(http.StatusOK)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		if status.Load() == http.StatusOK {
+			_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1}}}`))
+			return
+		}
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(int(status.Load()))
+	}))
+	t.Cleanup(server.Close)
+	adapter := failureRuntimeAdapter(t, server, now)
+	args := []string{"--provider=codex", "--profile=default", "--refresh", "--stale-on-error", "--format=json-v2"}
+	var stdout, stderr bytes.Buffer
+	if code := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter); code != 0 {
+		t.Fatalf("seed code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	status.Store(http.StatusTooManyRequests)
+	stdout.Reset()
+	stderr.Reset()
+	first := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
+	firstEnvelope := decodeV2Envelope(t, stdout.String())
+	stdout.Reset()
+	stderr.Reset()
+	second := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
+	secondEnvelope := decodeV2Envelope(t, stdout.String())
+	want := now.Add(30 * time.Second).Format(time.RFC3339Nano)
+	if first != 0 || second != 0 || requests.Load() != 2 {
+		t.Fatalf("codes=%d/%d requests=%d stdout=%q stderr=%q", first, second, requests.Load(), stdout.String(), stderr.String())
+	}
+	if len(firstEnvelope.Observations) != 1 || len(secondEnvelope.Observations) != 1 {
+		t.Fatalf("stale observations lost first=%q second=%q", firstEnvelope, secondEnvelope)
+	}
+	if len(firstEnvelope.Diagnostics) == 0 || firstEnvelope.Diagnostics[0].RetryAt != want || firstEnvelope.Diagnostics[0].ProviderRetryAt != want || firstEnvelope.Diagnostics[0].FailureKind != "rate_limited" {
+		t.Fatalf("first diagnostics=%+v", firstEnvelope.Diagnostics)
+	}
+	if len(secondEnvelope.Diagnostics) == 0 || secondEnvelope.Diagnostics[0].RetryAt != want || secondEnvelope.Diagnostics[0].ProviderRetryAt != "" || secondEnvelope.Diagnostics[0].FailureKind != "transient" {
+		t.Fatalf("second diagnostics=%+v", secondEnvelope.Diagnostics)
+	}
+}
+
+func TestExecuteJSONV2_mixedStaleFallbackProjectsCollectionFailureMetadata(t *testing.T) {
+	now := fixedCLINow()
+	retryAt := now.Add(30 * time.Second)
+	fetchErr := &cache.FetchError{Kind: cache.FailureTransient, RetryAt: retryAt, Err: errors.New("rate limited")}
+	stale := providerObservation(now, "codex")
+	stale.Freshness = evidence.FreshStale
+	adapter := &mixedFixtureAdapter{results: []collectionResult{
+		{Request: evidence.Request{Provider: "codex", Profile: "default"}, Result: cache.Result{Observation: stale, FromCache: true, CollectionError: fetchErr, FailureKind: cache.FailureTransient, RetryAt: &retryAt, ProviderRetryAt: &retryAt}},
+		{Request: evidence.Request{Provider: "claude", Profile: "default"}, Result: cache.Result{Observation: providerObservation(now, "claude")}},
+		{Request: evidence.Request{Provider: "grok", Profile: "default"}, Result: cache.Result{Observation: providerObservation(now, "grok")}},
+	}}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--all", "--stale-on-error", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+	envelope := decodeV2Envelope(t, stdout.String())
+	if code != 0 || len(envelope.Observations) != len(allRequests) {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	var found bool
+	for _, diagnostic := range envelope.Diagnostics {
+		if diagnostic.Provider == "codex" && diagnostic.RetryAt == retryAt.Format(time.RFC3339Nano) && diagnostic.ProviderRetryAt == retryAt.Format(time.RFC3339Nano) && diagnostic.FailureKind == "transient" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing stale retry diagnostics=%+v", envelope.Diagnostics)
+	}
+}
+
+func TestExecuteJSONV2_cacheOffFailureKindDistinguishesProviderFailures(t *testing.T) {
+	now := fixedCLINow()
+	for _, test := range []struct {
+		name     string
+		provider string
+		status   int
+		want     string
+	}{
+		{"codex 401", "codex", http.StatusUnauthorized, "revoked"},
+		{"codex 500", "codex", http.StatusInternalServerError, "transient"},
+		{"codex 429", "codex", http.StatusTooManyRequests, "rate_limited"},
+		{"codex 403", "codex", http.StatusForbidden, "revoked"},
+		{"claude 403", "claude", http.StatusForbidden, "transient"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(test.status) }))
+			t.Cleanup(server.Close)
+			adapter := failureRuntimeAdapter(t, server, now)
+			var stdout, stderr bytes.Buffer
+			code := executeWithAdapterAt(t.Context(), []string{"--provider=" + test.provider, "--profile=default", "--cache=off", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+			envelope := decodeV2Envelope(t, stdout.String())
+			if code != 1 || len(envelope.Diagnostics) != 1 || envelope.Diagnostics[0].FailureKind != test.want {
+				t.Fatalf("code=%d diagnostics=%+v stdout=%q stderr=%q", code, envelope.Diagnostics, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+func TestExecuteJSONV2_invalidSelectorsNeverEchoRejectedText(t *testing.T) {
+	now := fixedCLINow()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1}}}`))
+	}))
+	t.Cleanup(server.Close)
+	for _, args := range [][]string{
+		{"--provider=synthetic-secret", "--profile=default"},
+		{"--provider=codex", "--profile=synthetic-secret"},
+	} {
+		adapter := failureRuntimeAdapter(t, server, now)
+		var stdout, stderr bytes.Buffer
+		code := executeWithAdapterAt(t.Context(), append(args, "--format=json-v2"), &stdout, &stderr, "test", now, adapter)
+		if code != 2 || strings.Contains(stdout.String(), "synthetic-secret") || strings.Contains(stderr.String(), "synthetic-secret") {
+			t.Fatalf("args=%q code=%d stdout=%q stderr=%q", args, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
+type failingWriter struct {
+	err   error
+	calls int
+}
+
+func (w *failingWriter) Write([]byte) (int, error) {
+	w.calls++
+	return 0, w.err
+}
+
+func TestExecuteJSONV2_outputWriteErrorIsFixedAndWrittenOnce(t *testing.T) {
+	writer := &failingWriter{err: errors.New("synthetic-secret /private/path")}
+	var stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--format=json-v2"}, writer, &stderr, "test", fixedCLINow(), &fixtureAdapter{observation: providerObservation(fixedCLINow(), "codex")})
+	if code != 2 || writer.calls != 1 || stderr.String() != "remainder: unable to write output\n" || strings.Contains(stderr.String(), "synthetic-secret") {
+		t.Fatalf("code=%d calls=%d stderr=%q", code, writer.calls, stderr.String())
 	}
 }
 
