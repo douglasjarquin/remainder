@@ -117,7 +117,7 @@ func quotaWindow(id string, percent *sourceNumber, reset *sourceReset, duration 
 	partial := false
 	if percent != nil {
 		value := percent.value
-		if percent.negative || value < 0 || value > 100 {
+		if percent.negative || value < 0 || percent.exceeds100() {
 			return evidence.Window{}, false, false, errors.New("Devin quota percent is outside 0 through 100")
 		}
 		var err error
@@ -267,6 +267,18 @@ func isUnlimitedSentinel(value sourceNumber) bool {
 
 func (value sourceNumber) unsupported() bool {
 	return value.negative || !value.representable
+}
+
+func (value sourceNumber) exceeds100() bool {
+	if value.significand == "" {
+		return false
+	}
+	leadingOffset := int64(len(value.significand) - 1)
+	if value.power > math.MaxInt64-leadingOffset {
+		return true
+	}
+	magnitude := value.power + leadingOffset
+	return magnitude > 2 || magnitude == 2 && (value.significand != "1" || value.power != 2)
 }
 
 func numericValue(value float64, bound bool) (evidence.Value, error) {

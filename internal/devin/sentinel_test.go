@@ -226,7 +226,7 @@ func normalizePercentagePayload(t *testing.T, percentage string) (evidence.Obser
 }
 
 func TestNormalize_positivePercentageUnderflowPreservesUnrelatedWindows(t *testing.T) {
-	for _, value := range []string{`1e-400`, `"1e-400"`} {
+	for _, value := range []string{`1e-400`, `"1e-400"`, `1e-999999999999999999999999`} {
 		t.Run(value, func(t *testing.T) {
 			observation, err := normalizePercentagePayload(t, value)
 			if err != nil {
@@ -241,8 +241,36 @@ func TestNormalize_positivePercentageUnderflowPreservesUnrelatedWindows(t *testi
 	}
 }
 
+func TestNormalize_percentageUpperBoundaryUsesExactSourceDecimal(t *testing.T) {
+	for _, value := range []string{`100`, `100.0`, `"100"`, `1e2`, `1000e-1`, `99.99999999999999999`, `"99.99999999999999999"`} {
+		t.Run(value, func(t *testing.T) {
+			observation, err := normalizePercentagePayload(t, value)
+			if err != nil {
+				t.Fatalf("normalize: %v", err)
+			}
+			if observation.Outcome != evidence.OutcomeComplete {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			assertState(t, findWindow(t, observation, "daily"), "daily_remaining", evidence.ValueDefined)
+			assertLimit(t, findWindow(t, observation, "weekly"), "weekly_remaining", "60")
+		})
+	}
+}
+
+func TestNormalize_percentageZeroSpellingsPass(t *testing.T) {
+	for _, value := range []string{`0`, `"0"`, `-0`, `"-0"`} {
+		t.Run(value, func(t *testing.T) {
+			observation, err := normalizePercentagePayload(t, value)
+			if err != nil {
+				t.Fatalf("normalize: %v", err)
+			}
+			assertState(t, findWindow(t, observation, "daily"), "daily_remaining", evidence.ValueZero)
+		})
+	}
+}
+
 func TestNormalize_outOfRangePercentageSpellingsFail(t *testing.T) {
-	for _, value := range []string{`-1e-400`, `"-1e-400"`, `-1`, `"-1"`, `-1e309`, `"-1e309"`, `1e309`, `"1e309"`} {
+	for _, value := range []string{`-1e-400`, `"-1e-400"`, `-1`, `"-1"`, `-1e309`, `"-1e309"`, `1e309`, `"1e309"`, `1e999999999999999999999999`, `100.00000000000000001`, `"100.00000000000000001"`, `10000000000000000001e-17`} {
 		t.Run(value, func(t *testing.T) {
 			_, err := normalizePercentagePayload(t, value)
 			if err == nil || err.Error() != "Devin quota percent is outside 0 through 100" {

@@ -449,8 +449,28 @@ func TestExecute_native_Devin_percentageUnderflowPreservesWeeklyScalar(t *testin
 	}
 }
 
+func TestExecute_native_Devin_percentageUpperBoundaryUsesExactSourceDecimal(t *testing.T) {
+	for _, value := range []string{`100`, `100.0`, `"100"`, `1e2`, `1000e-1`, `99.99999999999999999`, `"99.99999999999999999"`} {
+		t.Run(value, func(t *testing.T) {
+			now := fixedCLINow()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeDevinCLIPercentageStatus(w, value)
+			}))
+			defer server.Close()
+			adapter := devinRuntimeAdapter(t, server, now)
+			var stdout, stderr bytes.Buffer
+
+			code := executeWithAdapterAt(t.Context(), []string{"--provider=devin", "--profile=default", "--cache=off", "--format=json"}, &stdout, &stderr, "test", now, adapter)
+
+			if code != 0 || !strings.Contains(stdout.String(), `"id":"daily_remaining","field":"remaining","state":"defined","amount":100`) || !strings.Contains(stdout.String(), `"id":"weekly_remaining","field":"remaining","state":"defined","amount":60`) || stderr.Len() != 0 {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
 func TestExecute_native_Devin_outOfRangePercentageSpellingsFail(t *testing.T) {
-	for _, value := range []string{`-1e-400`, `"-1e-400"`, `1e309`, `"1e309"`} {
+	for _, value := range []string{`-1e-400`, `"-1e-400"`, `1e309`, `"1e309"`, `100.00000000000000001`, `"100.00000000000000001"`, `10000000000000000001e-17`} {
 		t.Run(value, func(t *testing.T) {
 			now := fixedCLINow()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -49,6 +49,8 @@ type connectError struct {
 
 type sourceNumber struct {
 	value         float64
+	significand   string
+	power         int64
 	negative      bool
 	minusOne      bool
 	representable bool
@@ -152,6 +154,8 @@ func parseSourceNumber(raw string) (sourceNumber, error) {
 	}
 	return sourceNumber{
 		value:         value,
+		significand:   digits,
+		power:         power,
 		negative:      negativeSign && !zero,
 		minusOne:      negativeSign && digits == "1" && power == 0,
 		representable: representable,
