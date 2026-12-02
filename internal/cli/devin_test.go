@@ -407,3 +407,64 @@ func TestExecute_native_Devin_nearSentinelNegativeIsPartialAndUndefined(t *testi
 		})
 	}
 }
+
+func writeDevinCLIPercentageStatus(w http.ResponseWriter, percentage string) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprintf(w, `{"userStatus":{"userId":"user-test","planStatus":{"dailyQuotaRemainingPercent":%s,"dailyQuotaResetAtUnix":"1790064000","weeklyQuotaRemainingPercent":60,"weeklyQuotaResetAtUnix":"1790496000"}}}`, percentage)
+}
+
+func TestExecute_native_Devin_percentageUnderflowPreservesWeeklyScalar(t *testing.T) {
+	for _, value := range []string{`1e-400`, `"1e-400"`} {
+		t.Run(value, func(t *testing.T) {
+			now := fixedCLINow()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeDevinCLIPercentageStatus(w, value)
+			}))
+			defer server.Close()
+			adapter := devinRuntimeAdapter(t, server, now)
+			for _, test := range []struct {
+				name  string
+				args  []string
+				want  string
+				exact bool
+			}{
+				{name: "JSON report", args: []string{"--provider=devin", "--profile=default", "--cache=off", "--format=json"}, want: `"id":"weekly_remaining","field":"remaining","state":"defined","amount":60`},
+				{name: "weekly scalar", args: []string{"value", "--provider=devin", "--profile=default", "--window=weekly", "--field=remaining", "--cache=off"}, want: "60\n", exact: true},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					var stdout, stderr bytes.Buffer
+
+					code := executeWithAdapterAt(t.Context(), test.args, &stdout, &stderr, "test", now, adapter)
+
+					matched := strings.Contains(stdout.String(), test.want)
+					if test.exact {
+						matched = stdout.String() == test.want
+					}
+					if code != 0 || !matched || stderr.Len() != 0 {
+						t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestExecute_native_Devin_outOfRangePercentageSpellingsFail(t *testing.T) {
+	for _, value := range []string{`-1e-400`, `"-1e-400"`, `1e309`, `"1e309"`} {
+		t.Run(value, func(t *testing.T) {
+			now := fixedCLINow()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				writeDevinCLIPercentageStatus(w, value)
+			}))
+			defer server.Close()
+			adapter := devinRuntimeAdapter(t, server, now)
+			var stdout, stderr bytes.Buffer
+
+			code := executeWithAdapterAt(t.Context(), []string{"--provider=devin", "--profile=default", "--cache=off", "--format=json"}, &stdout, &stderr, "test", now, adapter)
+
+			if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Devin quota percent is outside 0 through 100") {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+}

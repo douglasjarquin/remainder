@@ -214,3 +214,40 @@ func TestSourceNumber_rejectsNonFiniteValues(t *testing.T) {
 		})
 	}
 }
+
+func normalizePercentagePayload(t *testing.T, percentage string) (evidence.Observation, error) {
+	t.Helper()
+	var payload statusResponse
+	body := fmt.Sprintf(`{"userStatus":{"userId":"user-test","planStatus":{"dailyQuotaRemainingPercent":%s,"dailyQuotaResetAtUnix":"1790064000","weeklyQuotaRemainingPercent":60,"weeklyQuotaResetAtUnix":"1790496000"}}}`, percentage)
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	return normalize(&payload, "", testNow)
+}
+
+func TestNormalize_positivePercentageUnderflowPreservesUnrelatedWindows(t *testing.T) {
+	for _, value := range []string{`1e-400`, `"1e-400"`} {
+		t.Run(value, func(t *testing.T) {
+			observation, err := normalizePercentagePayload(t, value)
+			if err != nil {
+				t.Fatalf("normalize: %v", err)
+			}
+			if observation.Outcome != evidence.OutcomeComplete {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			assertState(t, findWindow(t, observation, "daily"), "daily_remaining", evidence.ValueZero)
+			assertLimit(t, findWindow(t, observation, "weekly"), "weekly_remaining", "60")
+		})
+	}
+}
+
+func TestNormalize_outOfRangePercentageSpellingsFail(t *testing.T) {
+	for _, value := range []string{`-1e-400`, `"-1e-400"`, `-1`, `"-1"`, `-1e309`, `"-1e309"`, `1e309`, `"1e309"`} {
+		t.Run(value, func(t *testing.T) {
+			_, err := normalizePercentagePayload(t, value)
+			if err == nil || err.Error() != "Devin quota percent is outside 0 through 100" {
+				t.Fatalf("err=%v", err)
+			}
+		})
+	}
+}

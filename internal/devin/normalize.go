@@ -117,7 +117,7 @@ func quotaWindow(id string, percent *sourceNumber, reset *sourceReset, duration 
 	partial := false
 	if percent != nil {
 		value := percent.value
-		if !percent.representable || percent.negative || value < 0 || value > 100 {
+		if percent.negative || value < 0 || value > 100 {
 			return evidence.Window{}, false, false, errors.New("Devin quota percent is outside 0 through 100")
 		}
 		var err error
