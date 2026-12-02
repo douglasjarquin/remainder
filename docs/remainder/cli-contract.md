@@ -45,6 +45,8 @@ esac
 The stderr stream remains supplementary human context.
 Machine consumers should use stdout diagnostics rather than scraping stderr.
 
+`docs/remainder/fixtures/json-v2-forward-compat.json` exercises the documented forward-compatibility rule with an unfamiliar diagnostic category and additive optional fields.
+
 The observation records last-observed account identity separately from freshness and credential binding.
 
 ## All providers

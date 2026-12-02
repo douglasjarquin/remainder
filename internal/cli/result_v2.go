@@ -123,14 +123,21 @@ func diagnosticsForDetail(request evidence.Request, detail observationDetail) []
 	if detail.result.Warning != "" {
 		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, detail.result.Warning))
 	} else if detail.result.CacheError != nil {
-		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cache.WarningBackoffNotPersisted))
+		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cachePersistenceWarning(detail.result)))
 	}
 	return diagnostics
 }
 
+func cachePersistenceWarning(result cache.Result) cache.Warning {
+	if result.FailureKind == cache.FailureTransient {
+		return cache.WarningBackoffNotPersisted
+	}
+	return cache.WarningFailureStateNotPersisted
+}
+
 func cacheWarningDiagnostic(request evidence.Request, warning cache.Warning) resultDiagnostic {
 	message := "cache warning"
-	if warning == cache.WarningStorageUnavailable || warning == cache.WarningBackoffNotPersisted {
+	if warning == cache.WarningStorageUnavailable || warning == cache.WarningBackoffNotPersisted || warning == cache.WarningFailureStateNotPersisted {
 		message = string(warning)
 	}
 	provider, profile := diagnosticSelector(request)
@@ -192,6 +199,8 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "cache", "cached quota evidence is unavailable"
 	case errors.Is(err, evidence.ErrStale):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "freshness", "quota evidence is stale"
+	case errors.Is(err, ErrUnavailable) && request.Provider == "":
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticInvalidSelection, "cli", "selection", ErrUnavailable.Error()
 	case errors.Is(err, evidence.ErrProviderUnavailable), errors.Is(err, ErrUnavailable):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "provider", "collection", "quota is unavailable"
 	}

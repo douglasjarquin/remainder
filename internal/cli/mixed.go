@@ -121,7 +121,7 @@ func runAllReport(cmd *cobra.Command, adapter Adapter, opts options, now func() 
 			fmt.Fprintf(cmd.ErrOrStderr(), "remainder: warning: %s/%s: %s\n", request.Provider, request.Profile, result.Result.Warning)
 		}
 	}
-	if canceled != nil {
+	if errors.Is(canceled, context.Canceled) {
 		diagnostics = append(diagnostics, resultDiagnostic{Category: diagnosticCancellation, Origin: "cli", Scope: "operation", Message: "operation canceled"})
 	}
 	outcome := evidence.OutcomeComplete
@@ -175,7 +175,7 @@ func assembleMixed(results []collectionResult, requests []evidence.Request, opts
 		if found && result.Result.Warning != "" {
 			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, result.Result.Warning))
 		} else if found && result.Result.CacheError != nil {
-			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cache.WarningBackoffNotPersisted))
+			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cachePersistenceWarning(result.Result)))
 		}
 		if !found {
 			err := errors.New("collection returned no result")

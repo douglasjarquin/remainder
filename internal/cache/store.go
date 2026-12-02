@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	WarningStorageUnavailable  Warning = "cache storage is unavailable; live collection bypasses caching"
-	WarningBackoffNotPersisted Warning = "cache failure backoff was not persisted"
+	WarningStorageUnavailable       Warning = "cache storage is unavailable; live collection bypasses caching"
+	WarningBackoffNotPersisted      Warning = "cache failure backoff was not persisted"
+	WarningFailureStateNotPersisted Warning = "cache failure state was not persisted"
 )
 
 type Store struct {

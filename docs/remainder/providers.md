@@ -64,7 +64,7 @@ They are separate because the cache bounds missing, invalid, and excessive hints
 The v2 envelope is versioned independently from the v1 observations it embeds.
 Consumers must require `schema_version` `v2`, ignore unknown optional fields, and treat unknown diagnostic categories as unknown/unclassified.
 Additive optional fields and categories are forward compatible; removing or changing required fields or existing field meanings requires a new envelope version.
-Small examples live in [fixtures](fixtures/); see `json-v2-complete.json`, `json-v2-partial-cache-warning.json`, and `json-v2-unavailable-backoff.json`.
+Small examples live in [fixtures](fixtures/); see `json-v2-complete.json`, `json-v2-partial-cache-warning.json`, `json-v2-unavailable-backoff.json`, and `json-v2-forward-compat.json`.
 
 The scalar `value` command has no envelope mode.
 Compact, v1 JSON, and TOON output are unchanged.
