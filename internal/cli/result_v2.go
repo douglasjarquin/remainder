@@ -198,7 +198,7 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 	case errors.Is(err, cache.ErrUnavailable):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "cache", "cached quota evidence is unavailable"
 	case errors.Is(err, evidence.ErrStale):
-		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "cache", "freshness", "quota evidence is stale"
+		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticInvalidSelection, "cli", "freshness", "quota evidence is stale"
 	case errors.Is(err, ErrUnavailable) && request.Provider == "":
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticInvalidSelection, "cli", "selection", ErrUnavailable.Error()
 	case errors.Is(err, evidence.ErrProviderUnavailable), errors.Is(err, ErrUnavailable):

@@ -129,12 +129,20 @@ func readSupplementalSidecar(snapshotPath string, value record) []supplementalFa
 }
 
 func validSupplementalFailures(observation *evidence.Observation, metadata []supplementalFailure) bool {
+	if len(metadata) > len(observation.Failures) {
+		return false
+	}
+	seen := make(map[int]struct{}, len(metadata))
 	for _, item := range metadata {
 		validKind := item.Kind == FailureTransient || item.Kind == FailurePermanent || item.Kind == FailureRevoked || item.Kind == FailureAccountMismatch
 		validDetail := item.Detail == "" || item.Detail == FailureDetailRateLimited
 		if item.Index < 0 || item.Index >= len(observation.Failures) || observation.Failures[item.Index].Scope != item.Scope || !validKind || !validDetail {
 			return false
 		}
+		if _, duplicate := seen[item.Index]; duplicate {
+			return false
+		}
+		seen[item.Index] = struct{}{}
 	}
 	return true
 }

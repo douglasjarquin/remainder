@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	json "encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -157,5 +158,60 @@ func TestStore_SupplementalSidecarWriteFailureDoesNotBreakSnapshot(t *testing.T)
 	result := resolveSidecarHit(t, store, binding)
 	if len(result.Observation.Failures) != 1 || result.Observation.Failures[0].Cause != nil {
 		t.Fatalf("failures=%+v", result.Observation.Failures)
+	}
+}
+
+func duplicateSupplementalFailureIndex(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sidecar map[string]any
+	if err := json.Unmarshal(data, &sidecar); err != nil {
+		t.Fatal(err)
+	}
+	failures, ok := sidecar["failures"].([]any)
+	if !ok || len(failures) != 1 {
+		t.Fatalf("sidecar failures=%v", sidecar["failures"])
+	}
+	first, ok := failures[0].(map[string]any)
+	if !ok || first["index"] != float64(0) || first["scope"] != "plan" {
+		t.Fatalf("sidecar failure=%v", failures[0])
+	}
+	failures = append(failures, map[string]any{"index": 0, "scope": "plan", "kind": "revoked"})
+	sidecar["failures"] = failures
+	data, err = json.Marshal(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStore_SupplementalSidecarDuplicateFailureIndexIsIgnored(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := testBinding()
+	if _, err := store.Put(t.Context(), binding, sidecarTestObservation(now)); err != nil {
+		t.Fatal(err)
+	}
+	duplicateSupplementalFailureIndex(t, sidecarPath(store, binding))
+
+	for _, mode := range []cache.Mode{cache.ModeOnly, cache.ModeAuto} {
+		t.Run(string(mode), func(t *testing.T) {
+			fetchCalls := 0
+			result, err := store.Resolve(t.Context(), binding, "", cache.Policy{Mode: mode, MaxAge: time.Minute}, func(context.Context) cache.FetchResult {
+				fetchCalls++
+				return cache.FetchResult{Observation: sidecarTestObservation(now)}
+			})
+			if err != nil || !result.FromCache || fetchCalls != 0 {
+				t.Fatalf("result=%+v error=%v fetchCalls=%d", result, err, fetchCalls)
+			}
+			if result.Observation.Outcome != evidence.OutcomePartial || len(result.Observation.Failures) != 1 || result.Observation.Failures[0].Cause != nil {
+				t.Fatalf("observation=%+v failures=%+v", result.Observation, result.Observation.Failures)
+			}
+		})
 	}
 }

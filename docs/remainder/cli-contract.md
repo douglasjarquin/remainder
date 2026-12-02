@@ -17,13 +17,18 @@ The process handles SIGINT through a context-owned interrupt path and returns th
 
 Exit 0 means the selected evidence is usable, including zero, exhausted, and unlimited values.
 
-Exit 1 means the observation is unavailable, exit 2 means invocation or selection is invalid, exit 3 means a partial observation was rendered, and exit 130 means interruption.
+Exit 1 means the observation is unavailable, exit 2 means invocation or selection is invalid or an otherwise unclassified failure occurred, exit 3 means a partial observation was rendered, and exit 130 means interruption.
 Selecting an unknown or non-applicable pace exits 2 with an explicit undefined-value error.
 These meanings are unchanged for `--format json-v2`.
-After valid argument parsing selects `json-v2`, unavailable, partial, cancellation, and post-parse selection failures write the envelope to stdout before returning the same exit.
+Invocation-validation errors fail before the JSON v2 envelope writer runs: unknown flags, positional arguments, invalid flag syntax, values rejected during option parsing, unsupported format or freshness names, invalid cache-policy combinations, scalar `value` misuse, and mutually exclusive flag combinations such as `--all` with `--provider`, `--profile`, or `--account`.
+Those invocations exit 2 with empty stdout, a stderr usage diagnostic, and zero provider calls.
+After collection begins, semantic selection failures are structured instead: an unsupported provider, an absent window or scope, a wrong `--account`, or `--freshness fresh` against stale evidence writes a `json-v2` envelope containing an `invalid_selection` diagnostic and exits 2 for a single-provider report.
+For `--all`, per-provider selection failures use the same diagnostics while the process exit remains the aggregate availability or partial result.
+Unavailable, partial, cancellation, and unexpected post-collection failures also write the envelope before returning their exit.
 Help, version, malformed arguments, format validation failures, unwritable output, and scalar `value` keep their existing contracts and do not synthesize an envelope.
 
-A consumer must read stdout even when the exit is 1 or 3:
+A consumer must read stdout even when the exit is 1 or 3.
+Exit 2 uses the boundary above: parse stdout when it is nonempty and use the stderr usage diagnostic when stdout is empty.
 
 ```sh
 set +e
@@ -31,11 +36,16 @@ output=$(remainder --all --format json-v2 2>remainder.stderr)
 status=$?
 set -e
 case "$status" in
-  0|1|3)
-    printf '%s
+  0|1|2|3)
+    if [ -n "$output" ]; then
+      printf '%s
 ' "$output" | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["outcome"], len(r["observations"]), len(r["diagnostics"]))'
+    else
+      cat remainder.stderr >&2
+      exit "$status"
+    fi
     ;;
-  2|130)
+  130)
     cat remainder.stderr >&2
     exit "$status"
     ;;
