@@ -89,6 +89,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 		SourceKind:            sourceIdentity.Kind,
 		SourceName:            sourceIdentity.Name,
 		CredentialFingerprint: fingerprint,
+		RevisionEvidence:      cache.RevisionEvidenceDistinct,
 	}, nil
 }
 

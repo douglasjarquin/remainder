@@ -61,6 +61,9 @@ func TestAdapterObserve_normalizesCodexWindows(t *testing.T) {
 	if modelMetadata == nil || modelMetadata.ProviderIdentifier != "gpt-test" || modelMetadata.Applicability.Kind != evidence.ApplicabilityUnknown || modelMetadata.Category != evidence.WindowCategoryRestriction {
 		t.Fatalf("model metadata = %+v", modelMetadata)
 	}
+	if len(modelMetadata.ProviderIdentifiers) != 2 || modelMetadata.ProviderIdentifiers[0] != (evidence.ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}) || modelMetadata.ProviderIdentifiers[1] != (evidence.ProviderIdentifier{Field: "limit_name", Value: "Test model"}) {
+		t.Fatalf("model provider identifiers = %+v", modelMetadata.ProviderIdentifiers)
+	}
 	rawMetadata := windows["model_raw_metered_feature_window_3600"].Metadata
 	if rawMetadata == nil || rawMetadata.ProviderIdentifier != "raw/metered feature" || rawMetadata.Applicability.Kind != evidence.ApplicabilityUnknown {
 		t.Fatalf("raw metered-feature metadata = %+v", rawMetadata)

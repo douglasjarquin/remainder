@@ -82,7 +82,9 @@ No minimum is selected across incomparable units or pools, and credits are not a
 
 JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
 The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
-Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved separately from sanitized window IDs with unknown execution applicability.
+If the credential source is replaced during collection, the fresh observation is not labeled or persisted under the prior revision; Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
+Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved as field/value pairs separately from sanitized window IDs with unknown execution applicability.
+Metadata strings are bounded at 512 bytes before live and cache serialization; over-limit optional identifiers are omitted, not truncated, without discarding unrelated windows.
 Consumers must keep operator-declared template relationships outside Remainder and must not treat provider product labels or identical units as joint spendable pools.
 
 ## Gotchas and manual gaps

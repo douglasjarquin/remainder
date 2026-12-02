@@ -104,6 +104,9 @@ func (s *Store) Resolve(ctx context.Context, binding Binding, expectedAccount st
 	if err := validateObservation(binding, expectedAccount, fetched.Observation); err != nil {
 		return Result{}, err
 	}
+	if fetched.SkipPersist {
+		return Result{Observation: fetched.Observation}, nil
+	}
 	generation, err := s.putLocked(binding, fetched.Observation, current)
 	if err != nil {
 		return Result{Observation: fetched.Observation, Warning: WarningStorageUnavailable, CacheError: err}, nil

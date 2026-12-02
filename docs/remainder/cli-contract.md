@@ -65,15 +65,19 @@ When observations are present, the envelope adds `observation_metadata`, an arra
 Each entry repeats `provider`, `profile`, and `observed_at`, then adds `source_binding` and `windows`.
 The embedded v1 observations remain authoritative for timestamps, units, values, windows, account identity, freshness, and outcome; consumers must not treat metadata as a replacement observation schema.
 
-`source_binding.status` is `established` only when the existing cache-binding path established the selected local source context.
+`source_binding.status` is `established` only when the existing cache-binding path established the selected local source context and the post-collection verification still matches the credential revision used for a fresh observation.
 Its `reference` is an opaque `sbv1_` value whose only supported comparisons are equality and inequality.
 The same selected context produces the same reference on live and cache-hit paths.
 A different selected source or credential revision produces a distinct reference, while `unknown` means no reference is available.
+If replacement during collection cannot be reconciled, the fresh observation remains available with `unknown` binding and is not cached under the old binding.
+Claude and Cursor macOS Keychain bindings do not distinguish Keychain-only credential revisions, so those routes report `unknown` on both live and cached observations.
 The reference is not a provider account ID, does not prove remote account ownership, and is not safe to use as a cache key, credential fingerprint, secret, or cross-machine identity.
 It intentionally changes when the underlying local binding inputs change; consumers must not parse it or expect stability across Remainder versions beyond the documented `sbv1` semantics.
 
 The `windows` object is keyed by existing selected window IDs.
 Every entry explicitly reports `category`, `applicability`, and `pool`, with `unknown` preserved when evidence is missing.
+`provider_identifiers` retains raw provider identifier field/value pairs, including Codex `metered_feature` and `limit_name` when both exist.
+Metadata strings over 512 bytes are omitted before live or cached serialization rather than truncated; unrelated windows and valid identifiers remain.
 `applicability.execution` is currently always `unknown`; operator or template mappings are consumer-owned facts and must remain separate from provider-proven metadata.
 `pool.status` `established` is emitted only for evidence-backed shared-pool or jointly limiting relationships; the current provider slice does not establish one.
 Detailed provider evidence and conservative cache-sidecar behavior are defined in [Providers and formats](providers.md#source-binding-and-window-metadata).

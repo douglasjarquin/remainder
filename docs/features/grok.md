@@ -33,6 +33,7 @@ Known kinds include `api`, `grok_build`, `grok_plugins`, `chat`, `imagine`, and 
 Window `prepaid` contains a separate `remaining` credit balance.
 No shared, product, or prepaid pools are added together, and credits are not converted to tokens.
 JSON v2 metadata keeps the same separation: the shared percentage, each product percentage, and the prepaid balance have independent window entries and unknown pool status.
+A cache metadata sidecar cannot override that boundary; an established-pool claim is contradictory for this provider slice and rejects the whole sidecar.
 A product entry preserves the raw numeric product kind as its provider identifier; pinned known kinds carry narrow product applicability, unspecified or unfamiliar kinds keep applicability unknown, and the native CLI or model execution mapping remains explicitly unknown.
 Two consumer role templates that select the same Grok context therefore reuse one observation and one set of allowances; Remainder never represents the templates as additional provider allowances.
 With a valid shared cycle, an omitted usage scalar is the protocol default of zero used, so remaining allowance is 100 percent.

@@ -55,6 +55,7 @@ The applicability assertions exposed by the versioned result are limited to thes
   Remainder therefore treats only the literal code-review container as feature applicability; additional raw identifiers remain unassigned to a model or execution.
 - Grok: the pinned collector records the numeric product labels at [lines 62-70](https://github.com/kunchenguid/quota-axi/blob/a19268827220e12e173067d11703e6ee36d5d88f/src/providers/grok.ts#L62-L70) and reads the shared percentage from wire field 1, product entries from wire field 7 with their numeric kind at field 1, and prepaid credits from wire field 12 at [lines 861-899](https://github.com/kunchenguid/quota-axi/blob/a19268827220e12e173067d11703e6ee36d5d88f/src/providers/grok.ts#L861-L899).
   Those facts establish only the pinned known provider product kinds, not the native CLI or model that consumes them; unspecified or unfamiliar numeric kinds remain applicability-unknown, and no shared-pool or joint-limiting relationship is established.
+  Because this provider slice establishes no pool, cache restoration rejects any sidecar claiming one rather than letting contradictory metadata override the live evidence boundary.
 - Devin: the controlled and native `GetUserStatus` observations use the `userStatus.planStatus` field names recorded in [Devin file collection](features/devin.md).
   That evidence supports account applicability for the documented daily and weekly quota windows, but it does not establish which SWE invocation or product consumes ACU or the credit families.
 

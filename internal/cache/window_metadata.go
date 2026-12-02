@@ -10,7 +10,7 @@ import (
 	"github.com/douglasjarquin/remainder/internal/evidence"
 )
 
-const maxMetadataStringBytes = 512
+const maxMetadataStringBytes = evidence.MaxSerializedMetadataStringBytes
 
 func windowMetadataSidecarPath(snapshotPath string) string {
 	return filepath.Join(filepath.Dir(snapshotPath), "window-metadata.json")
@@ -35,13 +35,14 @@ func windowMetadataForRecord(observation *evidence.Observation) []storedWindowMe
 	metadata := make([]storedWindowMetadata, 0, len(observation.Windows))
 	for _, window := range observation.Windows {
 		item := storedWindowMetadata{ID: window.ID, Category: evidence.WindowCategoryUnknown, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
-		if window.Metadata != nil {
-			item.SourceIdentifiers = append([]string(nil), window.Metadata.SourceIdentifiers...)
-			item.ProviderIdentifier = window.Metadata.ProviderIdentifier
-			item.Category = window.Metadata.Category
-			item.Applicability = window.Metadata.Applicability
-			item.Pool = window.Metadata.Pool
-			item.Pool.JointlyLimits = append([]evidence.WindowID(nil), window.Metadata.Pool.JointlyLimits...)
+		if sanitized := evidence.SanitizeWindowMetadataForSerialization(window.Metadata); sanitized != nil {
+			item.SourceIdentifiers = append([]string(nil), sanitized.SourceIdentifiers...)
+			item.ProviderIdentifier = sanitized.ProviderIdentifier
+			item.ProviderIdentifiers = append([]evidence.ProviderIdentifier(nil), sanitized.ProviderIdentifiers...)
+			item.Category = sanitized.Category
+			item.Applicability = sanitized.Applicability
+			item.Pool = sanitized.Pool
+			item.Pool.JointlyLimits = append([]evidence.WindowID(nil), sanitized.Pool.JointlyLimits...)
 		}
 		metadata = append(metadata, item)
 	}
@@ -63,10 +64,11 @@ func validStoredWindowMetadata(item storedWindowMetadata) bool {
 	default:
 		return false
 	}
-	if item.Applicability.Kind == evidence.ApplicabilityUnknown && item.Applicability.Subject != "" {
-		return false
-	}
-	if item.Applicability.Kind != evidence.ApplicabilityUnknown && item.Applicability.Kind != evidence.ApplicabilityAccount && item.Applicability.Subject == "" {
+	if item.Applicability.Kind == evidence.ApplicabilityUnknown || item.Applicability.Kind == evidence.ApplicabilityAccount {
+		if item.Applicability.Subject != "" {
+			return false
+		}
+	} else if item.Applicability.Subject == "" {
 		return false
 	}
 	if !validMetadataString(item.ProviderIdentifier) || !validMetadataString(item.Applicability.Subject) || !validMetadataString(item.Pool.ID) {
@@ -80,11 +82,21 @@ func validStoredWindowMetadata(item storedWindowMetadata) bool {
 			return false
 		}
 	}
+	if len(item.ProviderIdentifiers) > 8 {
+		return false
+	}
+	for _, identifier := range item.ProviderIdentifiers {
+		if identifier.Field == "" || identifier.Value == "" || !validMetadataString(identifier.Field) || !validMetadataString(identifier.Value) {
+			return false
+		}
+	}
 	switch item.Pool.Status {
 	case evidence.PoolStatusUnknown:
 		return item.Pool.ID == "" && len(item.Pool.JointlyLimits) == 0
 	case evidence.PoolStatusEstablished:
-		return item.Pool.ID != ""
+		// No provider in the current supported slice supplies established-pool
+		// evidence, so a sidecar cannot substantiate one.
+		return false
 	default:
 		return false
 	}
@@ -114,7 +126,7 @@ func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindow
 	}
 	observation := value.Observation
 	bound := sidecar.SchemaVersion == recordVersion && sidecar.BindingHash == value.BindingHash && sidecar.Generation == value.Generation && sidecar.Provider == observation.Provider && sidecar.ObservedAt.Equal(observation.ObservedAt) && sidecar.WindowCount == len(observation.Windows)
-	if !bound || len(sidecar.Windows) == 0 || len(sidecar.Windows) > len(observation.Windows) {
+	if !bound || len(sidecar.Windows) != len(observation.Windows) {
 		return nil
 	}
 	ids := make(map[evidence.WindowID]struct{}, len(observation.Windows))
@@ -187,11 +199,12 @@ func restoreWindowMetadata(observation *evidence.Observation, metadata []storedW
 			continue
 		}
 		metadata := &evidence.WindowMetadata{
-			SourceIdentifiers:  append([]string(nil), item.SourceIdentifiers...),
-			ProviderIdentifier: item.ProviderIdentifier,
-			Category:           item.Category,
-			Applicability:      item.Applicability,
-			Pool:               item.Pool,
+			SourceIdentifiers:   append([]string(nil), item.SourceIdentifiers...),
+			ProviderIdentifier:  item.ProviderIdentifier,
+			ProviderIdentifiers: append([]evidence.ProviderIdentifier(nil), item.ProviderIdentifiers...),
+			Category:            item.Category,
+			Applicability:       item.Applicability,
+			Pool:                item.Pool,
 		}
 		metadata.Pool.JointlyLimits = append([]evidence.WindowID(nil), item.Pool.JointlyLimits...)
 		observation.Windows[index].Metadata = metadata

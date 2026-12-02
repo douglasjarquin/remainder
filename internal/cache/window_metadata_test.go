@@ -2,6 +2,7 @@ package cache_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -41,6 +42,87 @@ func resolveMetadataHit(t *testing.T, store *cache.Store, binding cache.Binding)
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
 	return result
+}
+
+func twoWindowMetadataObservation(now time.Time) evidence.Observation {
+	observation := metadataTestObservation(now)
+	amount := evidence.JSONNumber("90")
+	observation.Windows = append(observation.Windows, evidence.Window{ID: "daily", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "daily_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"provider.daily_window"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}})
+	return observation
+}
+
+func rewriteWindowMetadataSidecar(t *testing.T, path string, mutate func(map[string]any)) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sidecar map[string]any
+	if err := json.Unmarshal(data, &sidecar); err != nil {
+		t.Fatal(err)
+	}
+	mutate(sidecar)
+	data, err = json.Marshal(sidecar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStore_WindowMetadataRejectsContradictorySidecarAsWhole(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{name: "missing entry", mutate: func(sidecar map[string]any) {
+			sidecar["windows"] = sidecar["windows"].([]any)[:1]
+		}},
+		{name: "account subject", mutate: func(sidecar map[string]any) {
+			sidecar["windows"].([]any)[0].(map[string]any)["applicability"] = map[string]any{"kind": "account", "subject": "raw/model identifier"}
+		}},
+		{name: "unsupported pool", mutate: func(sidecar map[string]any) {
+			sidecar["windows"].([]any)[0].(map[string]any)["pool"] = map[string]any{"status": "established", "id": "arbitrary", "jointly_limits": []any{"daily"}}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := testBinding()
+			if _, err := store.Put(t.Context(), binding, twoWindowMetadataObservation(now)); err != nil {
+				t.Fatal(err)
+			}
+			rewriteWindowMetadataSidecar(t, metadataSidecarPath(store, binding), test.mutate)
+			result := resolveMetadataHit(t, store, binding)
+			for index, window := range result.Observation.Windows {
+				if window.Metadata != nil {
+					t.Fatalf("window %d restored contradictory metadata: %+v", index, window.Metadata)
+				}
+			}
+		})
+	}
+}
+
+func TestStore_WindowMetadataDropsOnlyOverLimitIdentifiers(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := testBinding()
+	observation := twoWindowMetadataObservation(now)
+	observation.Windows[0].Metadata.ProviderIdentifier = strings.Repeat("x", 513)
+	observation.Windows[0].Metadata.ProviderIdentifiers = []evidence.ProviderIdentifier{{Field: "metered_feature", Value: strings.Repeat("x", 513)}, {Field: "limit_name", Value: "short"}}
+	if _, err := store.Put(t.Context(), binding, observation); err != nil {
+		t.Fatal(err)
+	}
+	result := resolveMetadataHit(t, store, binding)
+	first := result.Observation.Windows[0].Metadata
+	second := result.Observation.Windows[1].Metadata
+	if first == nil || first.ProviderIdentifier != "" || len(first.ProviderIdentifiers) != 1 || first.ProviderIdentifiers[0].Value != "short" {
+		t.Fatalf("first metadata=%+v", first)
+	}
+	if second == nil || len(second.SourceIdentifiers) != 1 || second.SourceIdentifiers[0] != "provider.daily_window" {
+		t.Fatalf("unrelated metadata lost: %+v", second)
+	}
 }
 
 func TestStore_WindowMetadataRoundTripsOutsideStrictSnapshot(t *testing.T) {

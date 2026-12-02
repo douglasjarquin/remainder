@@ -61,6 +61,14 @@ func (p Policy) Validate() error {
 	}
 }
 
+type RevisionEvidence uint8
+
+const (
+	RevisionEvidenceUnknown RevisionEvidence = iota
+	RevisionEvidenceDistinct
+	RevisionEvidenceIndistinct
+)
+
 type Binding struct {
 	Provider              evidence.Provider
 	Profile               evidence.Profile
@@ -68,6 +76,7 @@ type Binding struct {
 	SourceKind            string
 	SourceName            string
 	CredentialFingerprint string
+	RevisionEvidence      RevisionEvidence
 }
 
 func (b Binding) Validate() error {
@@ -98,6 +107,7 @@ const (
 type FetchResult struct {
 	Observation evidence.Observation
 	Err         error
+	SkipPersist bool
 }
 
 type BackoffError struct {

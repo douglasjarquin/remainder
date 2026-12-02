@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -22,7 +23,7 @@ func sourceBindingCodexAdapter(t *testing.T, now time.Time, token string) (runti
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000},"secondary_window":{"used_percent":2,"limit_window_seconds":604800}}}`))
+		_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000},"secondary_window":{"used_percent":2,"limit_window_seconds":604800}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}}]}`))
 	}))
 	t.Cleanup(server.Close)
 	directory := t.TempDir()
@@ -68,6 +69,69 @@ func sourceBindingFacts(t *testing.T, output string) (string, map[string]any) {
 	return reference, windows
 }
 
+type replacingCodexSource struct {
+	inner    nativeAdapter
+	authFile string
+	replaced bool
+}
+
+func (s *replacingCodexSource) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	return s.inner.Observe(ctx, request)
+}
+
+func (s *replacingCodexSource) CacheBinding(ctx context.Context, request evidence.Request) (cache.Binding, error) {
+	binding, err := s.inner.CacheBinding(ctx, request)
+	if err == nil && !s.replaced {
+		s.replaced = true
+		if writeErr := os.WriteFile(s.authFile, []byte(`{"tokens":{"access_token":"replacement-secret","account_id":"acct-test"}}`), 0o600); writeErr != nil {
+			return cache.Binding{}, writeErr
+		}
+	}
+	return binding, err
+}
+
+func TestExecuteJSONV2_CredentialReplacementDuringRefreshIsUnknownAndNotPersisted(t *testing.T) {
+	now := fixedCLINow()
+	adapter, store, requests, authFile := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+	initial, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter.codex = &replacingCodexSource{inner: adapter.codex, authFile: authFile}
+
+	code, output := sourceBindingOutput(t, adapter, now)
+	if code != 0 || requests.Load() != 1 {
+		t.Fatalf("code=%d requests=%d stdout=%q", code, requests.Load(), output)
+	}
+	envelope := decodeV2Raw(t, output)
+	metadata, _ := envelope["observation_metadata"].([]any)
+	item, _ := metadata[0].(map[string]any)
+	binding, _ := item["source_binding"].(map[string]any)
+	if binding["status"] != "unknown" {
+		t.Fatalf("replacement source_binding=%v stdout=%q", binding, output)
+	}
+	if _, err := os.Stat(store.SnapshotPath(initial)); !os.IsNotExist(err) {
+		t.Fatalf("mismatched observation persisted under initial binding: %v", err)
+	}
+}
+
+func assertCodexDualProviderIdentifiers(t *testing.T, windows map[string]any) {
+	t.Helper()
+	model, _ := windows["model_gpt-test_window_3600"].(map[string]any)
+	identifiers, _ := model["provider_identifiers"].([]any)
+	if len(identifiers) != 2 {
+		t.Fatalf("provider_identifiers=%v windows=%v", model["provider_identifiers"], windows)
+	}
+	first, _ := identifiers[0].(map[string]any)
+	second, _ := identifiers[1].(map[string]any)
+	if first["field"] != "metered_feature" || first["value"] != "gpt-test" || second["field"] != "limit_name" || second["value"] != "Test model" {
+		t.Fatalf("provider_identifiers=%v", identifiers)
+	}
+	if model["provider_identifier"] != "gpt-test" {
+		t.Fatalf("display provider_identifier=%v", model["provider_identifier"])
+	}
+}
+
 func TestExecuteJSONV2_SourceBindingStableAcrossLiveAndCacheAndDistinctAcrossRevisions(t *testing.T) {
 	now := fixedCLINow()
 	adapter, store, requests, authFile := sourceBindingCodexAdapter(t, now, "synthetic-secret")
@@ -94,6 +158,8 @@ func TestExecuteJSONV2_SourceBindingStableAcrossLiveAndCacheAndDistinctAcrossRev
 	if fmt.Sprint(cachedWindows["weekly"]) != fmt.Sprint(liveWindows["weekly"]) {
 		t.Fatalf("cache window metadata=%v live=%v", cachedWindows["weekly"], liveWindows["weekly"])
 	}
+	assertCodexDualProviderIdentifiers(t, liveWindows)
+	assertCodexDualProviderIdentifiers(t, cachedWindows)
 
 	binding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
 	if err != nil {

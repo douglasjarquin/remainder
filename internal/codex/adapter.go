@@ -98,7 +98,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 		identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
 	}
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: sourceIdentity.Kind, SourceName: sourceIdentity.Name, CredentialFingerprint: fingerprint}, nil
+	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: sourceIdentity.Kind, SourceName: sourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceDistinct}, nil
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {

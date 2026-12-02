@@ -108,7 +108,7 @@ func (s *v2FixtureNativeSource) Observe(context.Context, evidence.Request) (evid
 }
 
 func v2FixtureBinding() cache.Binding {
-	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-credential-revision"}
+	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-credential-revision", RevisionEvidence: cache.RevisionEvidenceDistinct}
 }
 
 func runRoundTrippedV2Fixture(t *testing.T, now time.Time, observation evidence.Observation) string {
@@ -160,7 +160,7 @@ func runPublishedFixtureScenario(t *testing.T, name string) string {
 	case "json-v2-source-context.json":
 		observation := publishedFixtureObservation(now)
 		amount := evidence.JSONNumber("70")
-		observation.Windows = []evidence.Window{{ID: "model_raw_metered_feature_window_3600", Scope: evidence.ScopeModel, Unit: "percent", Limits: []evidence.Limit{{ID: "model_raw_metered_feature_window_3600_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"additional_rate_limits[0].rate_limit.primary_window"}, ProviderIdentifier: "raw/metered feature", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}}}
+		observation.Windows = []evidence.Window{{ID: "model_raw_metered_feature_window_3600", Scope: evidence.ScopeModel, Unit: "percent", Limits: []evidence.Limit{{ID: "model_raw_metered_feature_window_3600_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"additional_rate_limits[0].rate_limit.primary_window"}, ProviderIdentifier: "raw/metered feature", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "metered_feature", Value: "raw/metered feature"}, {Field: "limit_name", Value: "Raw metered feature"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}}}
 		return runRoundTrippedV2Fixture(t, now, observation)
 	case "json-v2-legacy-metadata.json":
 		return runLegacyV2Fixture(t, now, publishedFixtureObservation(now))

@@ -83,20 +83,37 @@ func (a runtimeAdapter) ObserveWithCache(ctx context.Context, request evidence.R
 		if policy.Mode == cache.ModeOnly {
 			return cache.Result{}, cache.ErrUnavailable
 		}
-		observation, fetchErr := provider.Observe(ctx, request)
-		if observation.Provider != "" {
+		observation, verified, fetchErr := observeAndVerifyBinding(ctx, provider, request, binding)
+		if verified {
 			observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
 		}
 		return cache.Result{Observation: observation, Warning: cache.WarningStorageUnavailable, CacheError: err}, fetchErr
 	}
+	freshBindingVerified := false
 	result, err := store.Resolve(ctx, binding, request.Account, policy, func(fetchContext context.Context) cache.FetchResult {
-		observation, fetchErr := provider.Observe(fetchContext, request)
-		return cache.FetchResult{Observation: observation, Err: fetchErr}
+		observation, verified, fetchErr := observeAndVerifyBinding(fetchContext, provider, request, binding)
+		freshBindingVerified = fetchErr == nil && verified
+		return cache.FetchResult{Observation: observation, Err: fetchErr, SkipPersist: fetchErr == nil && !verified}
 	})
-	if result.Observation.Provider != "" {
+	if result.Observation.Provider != "" && (result.FromCache || freshBindingVerified) && binding.RevisionEvidence == cache.RevisionEvidenceDistinct {
 		result.Observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
 	}
 	return result, err
+}
+
+func observeAndVerifyBinding(ctx context.Context, provider nativeAdapter, request evidence.Request, binding cache.Binding) (evidence.Observation, bool, error) {
+	observation, err := provider.Observe(ctx, request)
+	if err != nil || observation.Provider == "" {
+		return observation, false, err
+	}
+	if binding.RevisionEvidence != cache.RevisionEvidenceDistinct {
+		return observation, true, nil
+	}
+	actual, verifyErr := provider.CacheBinding(ctx, request)
+	if verifyErr != nil || actual != binding {
+		return observation, false, nil
+	}
+	return observation, true, nil
 }
 
 type nativeAdapter interface {

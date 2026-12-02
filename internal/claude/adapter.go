@@ -121,7 +121,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 			identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
 		}
 		fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-		return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fingerprint}, nil
+		return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceDistinct}, nil
 	}
 	if !errors.Is(err, errAuthFileMissing) || a.goos != "darwin" {
 		return cache.Binding{}, cache.FetchFailure(err)
@@ -132,7 +132,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	}
 	identity := "claude\x00default\x00" + keychainSourceIdentity.Kind + "\x00" + keychainSourceIdentity.Name + "\x00" + account
 	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: keychainSourceIdentity.Kind, SourceName: keychainSourceIdentity.Name, CredentialFingerprint: fingerprint}, nil
+	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: keychainSourceIdentity.Kind, SourceName: keychainSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceIndistinct}, nil
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {

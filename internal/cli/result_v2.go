@@ -53,11 +53,12 @@ type resultPool struct {
 }
 
 type resultWindowMetadata struct {
-	SourceIdentifiers  []string                `json:"source_identifiers,omitempty"`
-	ProviderIdentifier string                  `json:"provider_identifier,omitempty"`
-	Category           evidence.WindowCategory `json:"category"`
-	Applicability      resultApplicability     `json:"applicability"`
-	Pool               resultPool              `json:"pool"`
+	SourceIdentifiers   []string                      `json:"source_identifiers,omitempty"`
+	ProviderIdentifier  string                        `json:"provider_identifier,omitempty"`
+	ProviderIdentifiers []evidence.ProviderIdentifier `json:"provider_identifiers,omitempty"`
+	Category            evidence.WindowCategory       `json:"category"`
+	Applicability       resultApplicability           `json:"applicability"`
+	Pool                resultPool                    `json:"pool"`
 }
 
 type resultObservationMetadata struct {
@@ -107,22 +108,17 @@ func metadataForWindow(window evidence.Window) resultWindowMetadata {
 		Applicability: resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"},
 		Pool:          resultPool{Status: evidence.PoolStatusUnknown},
 	}
-	if window.Metadata == nil {
+	metadata := evidence.SanitizeWindowMetadataForSerialization(window.Metadata)
+	if metadata == nil {
 		return result
 	}
-	metadata := window.Metadata
-	for _, identifier := range metadata.SourceIdentifiers {
-		if identifier != "" && len(identifier) <= 512 {
-			result.SourceIdentifiers = append(result.SourceIdentifiers, identifier)
-		}
-	}
-	if len(metadata.ProviderIdentifier) <= 512 {
-		result.ProviderIdentifier = metadata.ProviderIdentifier
-	}
+	result.SourceIdentifiers = append(result.SourceIdentifiers, metadata.SourceIdentifiers...)
+	result.ProviderIdentifier = metadata.ProviderIdentifier
+	result.ProviderIdentifiers = append(result.ProviderIdentifiers, metadata.ProviderIdentifiers...)
 	if validWindowCategory(metadata.Category) {
 		result.Category = metadata.Category
 	}
-	if validApplicabilityKind(metadata.Applicability.Kind) && len(metadata.Applicability.Subject) <= 512 {
+	if validApplicabilityKind(metadata.Applicability.Kind) {
 		result.Applicability = resultApplicability{Kind: metadata.Applicability.Kind, Subject: metadata.Applicability.Subject, Execution: "unknown"}
 		if result.Applicability.Kind == evidence.ApplicabilityUnknown || result.Applicability.Kind == evidence.ApplicabilityAccount {
 			result.Applicability.Subject = ""
@@ -131,9 +127,8 @@ func metadataForWindow(window evidence.Window) resultWindowMetadata {
 			result.Applicability = resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}
 		}
 	}
-	if metadata.Pool.Status == evidence.PoolStatusEstablished && metadata.Pool.ID != "" && len(metadata.Pool.ID) <= 512 {
-		result.Pool = resultPool{Status: evidence.PoolStatusEstablished, ID: metadata.Pool.ID, JointlyLimits: append([]evidence.WindowID(nil), metadata.Pool.JointlyLimits...)}
-	}
+	// No provider in the current supported slice supplies established-pool
+	// evidence; refuse to render even an in-memory contradictory claim.
 	return result
 }
 

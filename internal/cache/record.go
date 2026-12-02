@@ -46,12 +46,13 @@ type windowMetadataSidecar struct {
 }
 
 type storedWindowMetadata struct {
-	ID                 evidence.WindowID            `json:"id"`
-	SourceIdentifiers  []string                     `json:"source_identifiers,omitempty"`
-	ProviderIdentifier string                       `json:"provider_identifier,omitempty"`
-	Category           evidence.WindowCategory      `json:"category"`
-	Applicability      evidence.WindowApplicability `json:"applicability"`
-	Pool               evidence.WindowPool          `json:"pool"`
+	ID                  evidence.WindowID             `json:"id"`
+	SourceIdentifiers   []string                      `json:"source_identifiers,omitempty"`
+	ProviderIdentifier  string                        `json:"provider_identifier,omitempty"`
+	ProviderIdentifiers []evidence.ProviderIdentifier `json:"provider_identifiers,omitempty"`
+	Category            evidence.WindowCategory       `json:"category"`
+	Applicability       evidence.WindowApplicability  `json:"applicability"`
+	Pool                evidence.WindowPool           `json:"pool"`
 }
 
 type recordState uint8

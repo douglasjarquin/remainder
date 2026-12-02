@@ -79,10 +79,13 @@ The reference is not provider account identity, does not prove remote account ow
 It is also distinct from the internal credential fingerprint and raw cache key.
 It never contains the credential, credential contents, raw credential path, internal fingerprint, or cache key.
 When the existing binding cannot be established, or an explicit `--cache=off` invocation bypasses the binding machinery, the status remains `unknown` rather than inventing a source context.
+A refresh verifies the post-collection binding before labeling or persisting fresh evidence; if the local credential source was replaced during collection, the observation is emitted with `unknown` binding and is not written under the earlier namespace.
+Keychain-backed Claude and Cursor namespaces are stable source contexts but cannot distinguish a Keychain-only credential rotation without another credential read, so live and cached observations on those routes always use `unknown` source binding.
 
 Window metadata contains only evidence Remainder can establish.
 `source_identifiers` records original response field or wire paths when normalization knows them.
-`provider_identifier` preserves a raw provider model, metered-feature, or product identifier separately from the sanitized display window ID.
+`provider_identifier` preserves the provider identifier chosen for the existing v1 display window ID separately from that sanitized ID.
+`provider_identifiers` preserves each named raw provider identifier as a `{field,value}` pair when the source supplies more than one identifier field.
 `category` is `restriction` for a time-window rate or quota restriction, `balance` for a credit/spend balance, `allowance` for a bounded allowance family, `usage` for usage-only evidence, or `unknown` when the source did not establish one.
 `applicability.kind` is `account`, `product`, `feature`, or `unknown`; `subject` is the raw provider product or feature identifier only when that kind is established.
 `applicability.execution` is `unknown` in this slice because no provider evidence establishes which native CLI, model, or HC role consumes the window.
@@ -90,9 +93,9 @@ A provider product label is therefore not model applicability.
 `pool.status` remains `unknown` unless provider evidence establishes a shared pool or jointly limiting relationship.
 This first slice establishes no such relationship; identical units, account scope, or nearby windows are never treated as one spendable pool.
 
-Codex metadata preserves the base rate-limit container path, `code_review_rate_limit`, additional rate-limit paths, and raw `metered_feature`/`limit_name` identifiers.
+Codex metadata preserves the base rate-limit container path, `code_review_rate_limit`, additional rate-limit paths, and all named raw `metered_feature`/`limit_name` identifiers in `provider_identifiers` with their field names.
 Only the literal `code_review_rate_limit` evidence has feature applicability to `code_review`.
-Additional `metered_feature` identifiers remain raw provider identifiers with unknown applicability because the pinned source describes them as model-or-feature extras and does not establish which execution consumes them.
+Additional raw identifiers remain unknown applicability because the pinned source describes them as model-or-feature extras and does not establish which execution consumes them; `metered_feature` remains the existing display identifier when both fields are present.
 A reviewer must not select `code_review_*` as ordinary model quota.
 
 Grok metadata preserves the consumer RPC wire paths for the shared percentage, product entries, and prepaid balance.
@@ -104,9 +107,12 @@ Devin metadata preserves the observed `userStatus.planStatus` field paths.
 Daily and weekly quota windows are account-applicable percentage restrictions.
 ACU and prompt/flow/flex credit families retain their units and balances with unknown applicability when the response does not establish which SWE invocation or product consumes them.
 
-New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and window IDs.
+New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and exact window membership.
 The strict `snapshot.json` observation schema remains unchanged.
-Missing, corrupt, mismatched, or legacy-absent sidecars are ignored and their windows render explicit unknown metadata rather than guessed applicability.
+A sidecar is accepted or rejected as a whole: missing, corrupt, mismatched, incomplete, contradictory, or legacy-absent sidecars restore no metadata and their windows render explicit unknown metadata rather than guessed applicability.
+Account applicability cannot carry a subject, and because the current provider slice supplies no established-pool evidence, any established pool in a sidecar is contradictory and rejects that sidecar.
+Live JSON v2 and the sidecar writer share one pre-serialization bounds policy: nonempty metadata strings of at most 512 bytes are retained, longer optional identifier strings are omitted rather than truncated, and a relationship whose required string exceeds the bound falls back to unknown.
+Dropping one over-limit optional identifier does not drop unrelated windows or other valid identifiers.
 
 The v2 envelope is versioned independently from the v1 observations it embeds.
 Consumers must require `schema_version` `v2`, ignore unknown optional fields, and treat unknown diagnostic categories as unknown/unclassified.

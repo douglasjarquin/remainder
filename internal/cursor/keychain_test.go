@@ -87,6 +87,20 @@ func TestAdapterMacCacheBinding_usesConfigIdentityWithoutKeychain(t *testing.T) 
 	}
 }
 
+func TestAdapterMacKeychainOnlyRotation_doesNotClaimCredentialRevisionEvidence(t *testing.T) {
+	configFile := writeMacConfig(t, `{"authInfo":{"authId":"user-1","email":"person@example.test"}}`)
+	token := "first"
+	adapter := New(Options{ConfigFile: configFile, KeychainReader: func(context.Context) (string, error) { return token, nil }, goos: "darwin"})
+
+	first, err := adapter.CacheBinding(t.Context(), cursorRequest())
+	token = "rotated"
+	second, secondErr := adapter.CacheBinding(t.Context(), cursorRequest())
+
+	if err != nil || secondErr != nil || first != second || first.RevisionEvidence != cache.RevisionEvidenceIndistinct {
+		t.Fatalf("bindings=%+v/%+v errors=%v/%v", first, second, err, secondErr)
+	}
+}
+
 func TestAdapterMacKeychainFailures_areBoundedCanceledAndRedacted(t *testing.T) {
 	configFile := writeMacConfig(t, `{"authInfo":{"userId":"user-1"}}`)
 	tests := []struct {

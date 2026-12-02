@@ -131,12 +131,18 @@ type WindowPool struct {
 	JointlyLimits []WindowID `json:"jointly_limits,omitempty"`
 }
 
+type ProviderIdentifier struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
 type WindowMetadata struct {
-	SourceIdentifiers  []string
-	ProviderIdentifier string
-	Category           WindowCategory
-	Applicability      WindowApplicability
-	Pool               WindowPool
+	SourceIdentifiers   []string
+	ProviderIdentifier  string
+	ProviderIdentifiers []ProviderIdentifier
+	Category            WindowCategory
+	Applicability       WindowApplicability
+	Pool                WindowPool
 }
 
 type SourceBinding struct {
