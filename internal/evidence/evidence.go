@@ -136,6 +136,51 @@ type ProviderIdentifier struct {
 	Value string `json:"value"`
 }
 
+// ControlState is the conservative tri-state for a source-proven boolean
+// availability or spending-control fact. Unknown means absent, null,
+// malformed, contradictory, or unsupported by the selected source; it is never
+// a permission or enablement claim.
+type ControlState string
+
+const (
+	ControlUnknown ControlState = "unknown"
+	ControlTrue    ControlState = "true"
+	ControlFalse   ControlState = "false"
+)
+
+// AvailabilityControls preserves only boolean facts proven by the selected
+// provider response. It deliberately has no spending_allowed or permission
+// aggregate.
+type AvailabilityControls struct {
+	CreditsHasCredits       ControlState
+	CreditsUnlimited        ControlState
+	SpendControlReached     ControlState
+	RateLimitAllowed        ControlState
+	RateLimitLimitReached   ControlState
+	RateLimitReachedType    string
+	RateLimitReachedTypeSet bool
+	ExtraUsageEnabled       ControlState
+	SpendCapStatus          ControlState
+}
+
+// UnknownAvailabilityControls is the explicit non-permission state used when
+// old cache entries or unsupported sources carry no control evidence.
+func UnknownAvailabilityControls() *AvailabilityControls {
+	return &AvailabilityControls{CreditsHasCredits: ControlUnknown, CreditsUnlimited: ControlUnknown, SpendControlReached: ControlUnknown, RateLimitAllowed: ControlUnknown, RateLimitLimitReached: ControlUnknown, ExtraUsageEnabled: ControlUnknown, SpendCapStatus: ControlUnknown}
+}
+
+func validControlState(state ControlState) bool {
+	return state == ControlUnknown || state == ControlTrue || state == ControlFalse
+}
+
+// Valid reports whether all persisted control states are bounded.
+func (c *AvailabilityControls) Valid() bool {
+	if c == nil {
+		return true
+	}
+	return validControlState(c.CreditsHasCredits) && validControlState(c.CreditsUnlimited) && validControlState(c.SpendControlReached) && validControlState(c.RateLimitAllowed) && validControlState(c.RateLimitLimitReached) && validControlState(c.ExtraUsageEnabled) && validControlState(c.SpendCapStatus) && len(c.RateLimitReachedType) <= MaxSerializedMetadataStringBytes && (c.RateLimitReachedTypeSet || c.RateLimitReachedType == "")
+}
+
 type WindowMetadata struct {
 	SourceIdentifiers   []string
 	ProviderIdentifier  string
@@ -165,18 +210,19 @@ type Failure struct {
 }
 
 type Observation struct {
-	SchemaVersion string          `json:"schema_version"`
-	Provider      Provider        `json:"provider"`
-	Profile       Profile         `json:"profile"`
-	Account       AccountIdentity `json:"account"`
-	Source        SourceIdentity  `json:"source"`
-	SourceBinding SourceBinding   `json:"-"`
-	ObservedAt    time.Time       `json:"observed_at"`
-	SourceAt      *time.Time      `json:"source_at,omitempty"`
-	Freshness     Freshness       `json:"freshness"`
-	Outcome       Outcome         `json:"outcome"`
-	Windows       []Window        `json:"windows"`
-	Failures      []Failure       `json:"failures,omitempty"`
+	SchemaVersion string                `json:"schema_version"`
+	Provider      Provider              `json:"provider"`
+	Profile       Profile               `json:"profile"`
+	Account       AccountIdentity       `json:"account"`
+	Source        SourceIdentity        `json:"source"`
+	SourceBinding SourceBinding         `json:"-"`
+	Controls      *AvailabilityControls `json:"-"`
+	ObservedAt    time.Time             `json:"observed_at"`
+	SourceAt      *time.Time            `json:"source_at,omitempty"`
+	Freshness     Freshness             `json:"freshness"`
+	Outcome       Outcome               `json:"outcome"`
+	Windows       []Window              `json:"windows"`
+	Failures      []Failure             `json:"failures,omitempty"`
 }
 
 type Request struct {

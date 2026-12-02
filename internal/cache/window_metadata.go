@@ -106,32 +106,32 @@ func validStoredWindowMetadata(provider evidence.Provider, item storedWindowMeta
 	return evidence.WindowMetadataProvenanceValid(provider, item.ID, metadata)
 }
 
-func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindowMetadata {
+func readWindowMetadataSidecar(snapshotPath string, value record) ([]storedWindowMetadata, *evidence.AvailabilityControls) {
 	if value.Generation == "" || value.Observation == nil || len(value.Observation.Windows) == 0 {
-		return nil
+		return nil, nil
 	}
 	path := windowMetadataSidecarPath(snapshotPath)
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes || info.Mode().Perm()&0o077 != 0 {
-		return nil
+		return nil, nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
 	if err != nil || len(data) > maxRecordBytes {
-		return nil
+		return nil, nil
 	}
 	var sidecar windowMetadataSidecar
 	if err := json.Unmarshal(data, &sidecar, json.RejectUnknownMembers(true), json.WithUnmarshalers(durationUnmarshalers)); err != nil {
-		return nil
+		return nil, nil
 	}
 	observation := value.Observation
 	bound := sidecar.SchemaVersion == recordVersion && sidecar.BindingHash == value.BindingHash && sidecar.Generation == value.Generation && sidecar.Provider == observation.Provider && sidecar.ObservedAt.Equal(observation.ObservedAt) && sidecar.WindowCount == len(observation.Windows)
 	if !bound || len(sidecar.Windows) != len(observation.Windows) {
-		return nil
+		return nil, nil
 	}
 	ids := make(map[evidence.WindowID]struct{}, len(observation.Windows))
 	for _, window := range observation.Windows {
@@ -140,27 +140,30 @@ func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindow
 	seen := make(map[evidence.WindowID]struct{}, len(sidecar.Windows))
 	for _, item := range sidecar.Windows {
 		if item.ID == "" || !validStoredWindowMetadata(observation.Provider, item) {
-			return nil
+			return nil, nil
 		}
 		if _, exists := ids[item.ID]; !exists {
-			return nil
+			return nil, nil
 		}
 		if _, duplicate := seen[item.ID]; duplicate {
-			return nil
+			return nil, nil
 		}
 		seen[item.ID] = struct{}{}
 		jointlySeen := make(map[evidence.WindowID]struct{}, len(item.Pool.JointlyLimits))
 		for _, jointly := range item.Pool.JointlyLimits {
 			if _, exists := ids[jointly]; !exists {
-				return nil
+				return nil, nil
 			}
 			if _, duplicate := jointlySeen[jointly]; duplicate {
-				return nil
+				return nil, nil
 			}
 			jointlySeen[jointly] = struct{}{}
 		}
 	}
-	return sidecar.Windows
+	if !validStoredAvailabilityControls(observation, sidecar.Controls) {
+		return nil, nil
+	}
+	return sidecar.Windows, controlsFromStored(sidecar.Controls)
 }
 
 func writeWindowMetadataSidecar(snapshotPath string, value record) error {
@@ -180,6 +183,7 @@ func writeWindowMetadataSidecar(snapshotPath string, value record) error {
 		ObservedAt:    value.Observation.ObservedAt,
 		WindowCount:   len(value.Observation.Windows),
 		Windows:       windowMetadataForRecord(value.Observation),
+		Controls:      storedControls(value.Observation.Controls),
 	}
 	data, err := json.Marshal(sidecar, json.Deterministic(true), json.WithMarshalers(durationMarshalers))
 	if err != nil {
@@ -188,7 +192,72 @@ func writeWindowMetadataSidecar(snapshotPath string, value record) error {
 	return writeAtomic0600(path, data, "window metadata sidecar")
 }
 
-func restoreWindowMetadata(observation *evidence.Observation, metadata []storedWindowMetadata) {
+func storedControls(controls *evidence.AvailabilityControls) *storedAvailabilityControls {
+	if controls == nil {
+		return nil
+	}
+	result := &storedAvailabilityControls{CreditsHasCredits: controls.CreditsHasCredits, CreditsUnlimited: controls.CreditsUnlimited, SpendControlReached: controls.SpendControlReached, RateLimitAllowed: controls.RateLimitAllowed, RateLimitLimitReached: controls.RateLimitLimitReached, ExtraUsageEnabled: controls.ExtraUsageEnabled, SpendCapStatus: controls.SpendCapStatus}
+	if controls.RateLimitReachedTypeSet {
+		result.RateLimitReachedType = controls.RateLimitReachedType
+	}
+	return result
+}
+
+func controlsFromStored(stored *storedAvailabilityControls) *evidence.AvailabilityControls {
+	if stored == nil {
+		return nil
+	}
+	controls := &evidence.AvailabilityControls{CreditsHasCredits: stored.CreditsHasCredits, CreditsUnlimited: stored.CreditsUnlimited, SpendControlReached: stored.SpendControlReached, RateLimitAllowed: stored.RateLimitAllowed, RateLimitLimitReached: stored.RateLimitLimitReached, ExtraUsageEnabled: stored.ExtraUsageEnabled, SpendCapStatus: stored.SpendCapStatus, RateLimitReachedType: stored.RateLimitReachedType, RateLimitReachedTypeSet: stored.RateLimitReachedType != ""}
+	return controls
+}
+
+func validStoredAvailabilityControls(observation *evidence.Observation, stored *storedAvailabilityControls) bool {
+	if stored == nil {
+		return true
+	}
+	if observation == nil || observation.Provider != "codex" {
+		return false
+	}
+	controls := controlsFromStored(stored)
+	if !controls.Valid() || controls.ExtraUsageEnabled != evidence.ControlUnknown || controls.SpendCapStatus != evidence.ControlUnknown {
+		return false
+	}
+	switch stored.RateLimitReachedType {
+	case "", "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted", "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+	default:
+		return false
+	}
+	if stored.RateLimitAllowed == evidence.ControlTrue && stored.RateLimitLimitReached == evidence.ControlTrue {
+		return false
+	}
+	if stored.RateLimitReachedType != "" && stored.RateLimitLimitReached != evidence.ControlTrue {
+		return false
+	}
+	if stored.CreditsUnlimited == evidence.ControlTrue && !snapshotHasUnlimitedCredits(observation) {
+		return false
+	}
+	return true
+}
+
+func snapshotHasUnlimitedCredits(observation *evidence.Observation) bool {
+	for _, window := range observation.Windows {
+		if window.ID != "credits" {
+			continue
+		}
+		for _, limit := range window.Limits {
+			if limit.Field == evidence.FieldRemaining && limit.Value.State == evidence.ValueUnlimited {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func restoreWindowMetadata(observation *evidence.Observation, metadata []storedWindowMetadata, controls *evidence.AvailabilityControls) {
+	if controls != nil {
+		copy := *controls
+		observation.Controls = &copy
+	}
 	if len(metadata) == 0 {
 		return
 	}

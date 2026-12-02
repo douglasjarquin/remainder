@@ -1,6 +1,9 @@
 package codex
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"math"
@@ -62,12 +65,13 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 			return evidence.Observation{}, err
 		}
 	}
-	if raw.Credits != nil && (raw.Credits.Balance != nil || raw.Credits.Unlimited != nil) {
+	controls := extractControlFacts(raw)
+	if creditWindowEvidencePresent(raw.Credits) {
 		value := evidence.Value{State: evidence.ValueUnknown}
-		if raw.Credits.Unlimited != nil && *raw.Credits.Unlimited {
+		if controls.controls.CreditsUnlimited == evidence.ControlTrue {
 			value = evidence.Value{State: evidence.ValueUnlimited}
-		} else if raw.Credits.Balance != nil {
-			value, err = numericValue(float64(*raw.Credits.Balance), false)
+		} else if controls.balance != nil {
+			value, err = numericValue(float64(*controls.balance), false)
 			if err != nil {
 				return evidence.Observation{}, errors.New("Codex credits value is invalid")
 			}
@@ -78,11 +82,33 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 	if accountID == selectedAccount {
 		binding = evidence.IdentityVerified
 	}
-	observation := evidence.Observation{SchemaVersion: evidence.SchemaV1, Provider: "codex", Profile: "default", Account: evidence.AccountIdentity{LastObserved: selectedAccount, Binding: binding}, Source: sourceIdentity, ObservedAt: now, Freshness: evidence.FreshFresh, Outcome: evidence.OutcomeComplete, Windows: windows}
+	observation := evidence.Observation{SchemaVersion: evidence.SchemaV1, Provider: "codex", Profile: "default", Account: evidence.AccountIdentity{LastObserved: selectedAccount, Binding: binding}, Source: sourceIdentity, ObservedAt: now, Freshness: evidence.FreshFresh, Outcome: evidence.OutcomeComplete, Windows: windows, Controls: controls.controls}
+	if controls.creditMalformed || controls.rateMalformed || controls.rateConflict || controls.reachedTypeMalformed {
+		observation.Outcome = evidence.OutcomePartial
+		observation.Failures = append(observation.Failures, evidence.Failure{Scope: "codex_credit_controls", Message: "credit availability or spending-control evidence is malformed or contradictory"})
+	}
 	if err := observation.Validate(); err != nil {
 		return evidence.Observation{}, fmt.Errorf("Codex normalized evidence is invalid: %w", err)
 	}
 	return observation, nil
+}
+
+func creditWindowEvidencePresent(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return false
+	}
+	var object map[string]jsontext.Value
+	if err := json.Unmarshal(trimmed, &object); err != nil || object == nil {
+		return true
+	}
+	for _, key := range []string{"balance", "unlimited"} {
+		value, ok := object[key]
+		if ok && len(bytes.TrimSpace(value)) != 0 && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return true
+		}
+	}
+	return false
 }
 
 func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix string, scope evidence.Scope, now time.Time, source, providerID string, applicability evidence.WindowApplicability, providerIdentifiers ...evidence.ProviderIdentifier) ([]evidence.Window, error) {

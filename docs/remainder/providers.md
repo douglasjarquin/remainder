@@ -4,6 +4,8 @@ Provider selection and output formats. Moved out of the README.
 
 An explicit `--provider codex --profile default` selection first checks a short-lived, account/source-bound observation cache, then reads `$CODEX_HOME/auth.json` or `~/.codex/auth.json` and makes a bounded request to the Codex usage endpoint on a miss.
 It does not log in, refresh credentials, switch accounts, invoke another CLI, or make a generative request.
+Codex credit amounts remain in native `credits` units; Remainder does not convert them to dollars, tokens, messages, or task cost.
+Credit availability and spending-control facts are additive JSON v2 metadata, not v1 scalar evidence and not permission to spend.
 
 Use `--provider claude --profile default` for the single selected `$CLAUDE_CONFIG_DIR/.credentials.json` or `~/.claude/.credentials.json` context.
 On a cache miss, Claude collection verifies the account through the profile endpoint before reading quota.
@@ -104,6 +106,21 @@ Codex metadata preserves the base rate-limit container path, `code_review_rate_l
 Only the literal `code_review_rate_limit` evidence has feature applicability to `code_review`.
 Additional raw identifiers remain unknown applicability because the pinned source describes them as model-or-feature extras and does not establish which execution consumes them; `metered_feature` remains the existing display identifier when both fields are present.
 A reviewer must not select `code_review_*` as ordinary model quota.
+
+Codex `availability_controls` is present only on Codex JSON v2 observation metadata.
+Its proven source facts are `credits_has_credits`, `credits_unlimited`, `spend_control_reached`, `rate_limit_allowed`, `rate_limit_limit_reached`, and, when recognized, `rate_limit_reached_type`.
+Each boolean fact is exactly `true`, `false`, or `unknown`; absent, null, malformed, or contradictory evidence is never coerced to true.
+`credits_has_credits=false` does not contradict a positive balance or `credits_unlimited=true`: those fields are independent source facts in the pinned model, so Remainder preserves all of them.
+Only the canonical `rate_limit` object proves `rate_limit_allowed` and `rate_limit_limit_reached`; compatibility aliases can still provide v1 rate windows but do not acquire canonical control provenance.
+The group carries explicit unknown applicability, and `source_identifiers` lists only the exact upstream wire paths for facts that are actually proven in that observation; old or missing evidence has no synthesized provenance.
+A positive finite balance by itself does not set any control, enable extra usage, or grant spending permission.
+`extra_usage_enabled` and `spend_cap_status` are always explicit `unknown` in this slice because the pinned evidence does not establish those product semantics.
+Remainder has no `spending_allowed` aggregate and cannot guarantee that a later generative request is free, permitted, or eventually charged.
+The strict v1 observation carries only the credit balance/unlimited value in native `credits` units; compact, JSON v1, TOON, and scalar selectors do not expose or infer control facts.
+A v1 credits window is emitted only when non-null `balance` or `unlimited` evidence (including malformed evidence requiring an unknown value) is present; an empty object or `has_credits` alone does not select a credits window.
+Exact decimal inspection rejects negative nonzero balances and nonzero values too small for finite float64 representation instead of rounding them to zero; genuine zero forms remain zero.
+Cache-only restoration rejects a metadata sidecar as a whole when persisted controls contradict each other or the bound snapshot, so window metadata cannot survive a forged control state.
+The synthetic matrix in `fixtures/codex-credit-control-examples.json` covers positive balance with unknown controls, reached control with balance remaining, unlimited, zero, missing credit evidence, unknown applicability, `has_credits=false` compatibility, empty/control-only credit sections, and decimal-boundary rejection.
 
 Grok metadata preserves the consumer RPC wire paths for the shared percentage, product entries, and prepaid balance.
 A product entry's raw numeric product kind is its provider identifier; a kind with pinned product evidence can establish product applicability to that kind only, while an unspecified or unfamiliar kind keeps applicability unknown.

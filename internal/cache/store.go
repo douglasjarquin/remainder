@@ -294,7 +294,7 @@ func cachedResult(loaded loadedRecord, stale bool) Result {
 	value := loaded.record
 	observation := *value.Observation
 	restoreSupplementalFailures(&observation, loaded.supplementalFailures)
-	restoreWindowMetadata(&observation, loaded.windowMetadata)
+	restoreWindowMetadata(&observation, loaded.windowMetadata, loaded.controls)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}

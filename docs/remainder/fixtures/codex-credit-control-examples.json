@@ -1,0 +1,562 @@
+{
+  "schema_version": "codex-credit-control-examples-v1",
+  "status": "synthetic documentation fixture; no credential, account, or provider data",
+  "examples": [
+    {
+      "id": "positive_balance_unknown_controls",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "balance": "12"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "defined",
+          "amount": "12",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "unknown",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "reached_control_with_balance_remaining",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": false,
+          "limit_reached": true,
+          "primary_window": {
+            "used_percent": 100,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": true,
+          "unlimited": false,
+          "balance": "12"
+        },
+        "spend_control": {
+          "reached": true
+        },
+        "rate_limit_reached_type": {
+          "type": "workspace_owner_credits_depleted"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "defined",
+          "amount": "12",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "credits.unlimited",
+            "spend_control.reached",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached",
+            "rate_limit_reached_type.type"
+          ],
+          "credits_has_credits": "true",
+          "credits_unlimited": "false",
+          "spend_control_reached": "true",
+          "rate_limit_allowed": "false",
+          "rate_limit_limit_reached": "true",
+          "rate_limit_reached_type": "workspace_owner_credits_depleted",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "reported_unlimited_balance",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": true,
+          "unlimited": true
+        },
+        "spend_control": {
+          "reached": false
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "unlimited",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "credits.unlimited",
+            "spend_control.reached",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "true",
+          "credits_unlimited": "true",
+          "spend_control_reached": "false",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "zero_credits",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": false,
+          "unlimited": false,
+          "balance": "0"
+        },
+        "spend_control": {
+          "reached": false
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "zero",
+          "amount": "0",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "credits.unlimited",
+            "spend_control.reached",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "false",
+          "credits_unlimited": "false",
+          "spend_control_reached": "false",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "missing_credit_section",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_window": "absent",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "unknown",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "unknown_applicability_route",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "additional_rate_limits": [
+          {
+            "metered_feature": "synthetic-model",
+            "limit_name": "Synthetic model",
+            "rate_limit": {
+              "primary_window": {
+                "used_percent": 25,
+                "limit_window_seconds": 3600
+              },
+              "secondary_window": null
+            }
+          }
+        ],
+        "credits": {
+          "has_credits": true,
+          "unlimited": false,
+          "balance": "12"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "defined",
+          "amount": "12",
+          "unit": "credits"
+        },
+        "credits_applicability": "unknown",
+        "model_applicability": "unknown",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "credits.unlimited",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "true",
+          "credits_unlimited": "false",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "no_credits_flag_with_positive_balance",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": false,
+          "balance": "25"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "defined",
+          "amount": "25",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "false",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "no_credits_flag_with_unlimited",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": false,
+          "unlimited": true
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "unlimited",
+          "unit": "credits"
+        },
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "credits.unlimited",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "false",
+          "credits_unlimited": "true",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "empty_credits_section",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {}
+      },
+      "expected_remainder_evidence": {
+        "credits_window": "absent",
+        "scalar_result": "no matching evidence",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "unknown",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "control_only_credits_section",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "has_credits": true
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_window": "absent",
+        "scalar_result": "no matching evidence",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "credits.has_credits",
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "true",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "negative_decimal_underflow_balance",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "balance": "-1e-400"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "unknown",
+          "unit": "credits"
+        },
+        "outcome": "partial",
+        "failure_scope": "codex_credit_controls",
+        "decimal_handling": "exact token inspected before binary floating-point conversion; negative nonzero never becomes zero",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "unknown",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    },
+    {
+      "id": "positive_decimal_underflow_balance",
+      "upstream_response": {
+        "account_id": "acct-example",
+        "rate_limit": {
+          "allowed": true,
+          "limit_reached": false,
+          "primary_window": {
+            "used_percent": 20,
+            "limit_window_seconds": 604800
+          },
+          "secondary_window": null
+        },
+        "credits": {
+          "balance": "1e-400"
+        }
+      },
+      "expected_remainder_evidence": {
+        "credits_remaining": {
+          "state": "unknown",
+          "unit": "credits"
+        },
+        "outcome": "partial",
+        "failure_scope": "codex_credit_controls",
+        "decimal_handling": "positive nonzero values unrepresentable in finite float64 are not fabricated as zero",
+        "availability_controls": {
+          "applicability": {
+            "kind": "unknown",
+            "execution": "unknown"
+          },
+          "source_identifiers": [
+            "rate_limit.allowed",
+            "rate_limit.limit_reached"
+          ],
+          "credits_has_credits": "unknown",
+          "credits_unlimited": "unknown",
+          "spend_control_reached": "unknown",
+          "rate_limit_allowed": "true",
+          "rate_limit_limit_reached": "false",
+          "extra_usage_enabled": "unknown",
+          "spend_cap_status": "unknown"
+        },
+        "spending_permission": "not represented"
+      }
+    }
+  ]
+}

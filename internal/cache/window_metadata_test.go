@@ -302,3 +302,124 @@ func TestStore_WindowMetadataRejectsProviderApplicabilityContradictionsAsWhole(t
 		})
 	}
 }
+
+func metadataControlObservation(now time.Time) evidence.Observation {
+	observation := metadataTestObservation(now)
+	observation.Controls = &evidence.AvailabilityControls{CreditsHasCredits: evidence.ControlTrue, CreditsUnlimited: evidence.ControlFalse, SpendControlReached: evidence.ControlTrue, RateLimitAllowed: evidence.ControlFalse, RateLimitLimitReached: evidence.ControlTrue, RateLimitReachedType: "workspace_owner_credits_depleted", RateLimitReachedTypeSet: true, ExtraUsageEnabled: evidence.ControlUnknown, SpendCapStatus: evidence.ControlUnknown}
+	return observation
+}
+
+func TestStore_AvailabilityControlsRoundTripWithOriginalObservationTime(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	observedAt := now.Add(-20 * time.Second)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := testBinding()
+	if _, err := store.Put(t.Context(), binding, metadataControlObservation(observedAt)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := os.ReadFile(store.SnapshotPath(binding))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(snapshot), "availability_controls") || strings.Contains(string(snapshot), "workspace_owner_credits_depleted") {
+		t.Fatalf("strict snapshot contains control metadata: %s", snapshot)
+	}
+	result := resolveMetadataHit(t, store, binding)
+	if !result.Observation.ObservedAt.Equal(observedAt) {
+		t.Fatalf("observed_at=%s want original %s", result.Observation.ObservedAt, observedAt)
+	}
+	controls := result.Observation.Controls
+	if controls == nil || controls.CreditsHasCredits != evidence.ControlTrue || controls.CreditsUnlimited != evidence.ControlFalse || controls.SpendControlReached != evidence.ControlTrue || controls.RateLimitAllowed != evidence.ControlFalse || controls.RateLimitLimitReached != evidence.ControlTrue || !controls.RateLimitReachedTypeSet || controls.RateLimitReachedType != "workspace_owner_credits_depleted" {
+		t.Fatalf("restored controls=%+v", controls)
+	}
+}
+
+func TestStore_AvailabilityControlsRejectForgedSidecarAsWhole(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{name: "invalid state", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["spend_control_reached"] = "enabled"
+		}},
+		{name: "unrecognized reached type", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["rate_limit_reached_type"] = "spending_allowed"
+		}},
+		{name: "wrong type", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["credits_has_credits"] = true
+		}},
+		{name: "fabricated extra usage", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["extra_usage_enabled"] = "true"
+		}},
+		{name: "fabricated spend cap", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["spend_cap_status"] = "false"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := testBinding()
+			if _, err := store.Put(t.Context(), binding, metadataControlObservation(now)); err != nil {
+				t.Fatal(err)
+			}
+			rewriteWindowMetadataSidecar(t, metadataSidecarPath(store, binding), test.mutate)
+			result := resolveMetadataHit(t, store, binding)
+			if result.Observation.Controls != nil {
+				t.Fatalf("forged controls restored: %+v", result.Observation.Controls)
+			}
+			for index, window := range result.Observation.Windows {
+				if window.Metadata != nil {
+					t.Fatalf("window %d restored metadata from forged sidecar: %+v", index, window.Metadata)
+				}
+			}
+		})
+	}
+}
+
+func TestStore_AvailabilityControlsRejectSemanticAndSnapshotConflictsAsWhole(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{name: "allowed and limit reached", mutate: func(sidecar map[string]any) {
+			controls := sidecar["availability_controls"].(map[string]any)
+			controls["rate_limit_allowed"] = "true"
+			controls["rate_limit_limit_reached"] = "true"
+		}},
+		{name: "unlimited without bound credits window", mutate: func(sidecar map[string]any) {
+			sidecar["availability_controls"].(map[string]any)["credits_unlimited"] = "true"
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := testBinding()
+			if _, err := store.Put(t.Context(), binding, metadataControlObservation(now)); err != nil {
+				t.Fatal(err)
+			}
+			rewriteWindowMetadataSidecar(t, metadataSidecarPath(store, binding), test.mutate)
+			result := resolveMetadataHit(t, store, binding)
+			if result.Observation.Controls != nil {
+				t.Fatalf("conflicting controls restored: %+v", result.Observation.Controls)
+			}
+			for index, window := range result.Observation.Windows {
+				if window.Metadata != nil {
+					t.Fatalf("window %d restored metadata from conflicting sidecar: %+v", index, window.Metadata)
+				}
+			}
+		})
+	}
+}
+
+func TestStore_OldObservationHasNoPersistedControls(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := testBinding()
+	if _, err := store.Put(t.Context(), binding, metadataTestObservation(now)); err != nil {
+		t.Fatal(err)
+	}
+	result := resolveMetadataHit(t, store, binding)
+	if result.Observation.Controls != nil {
+		t.Fatalf("old observation synthesized controls: %+v", result.Observation.Controls)
+	}
+}

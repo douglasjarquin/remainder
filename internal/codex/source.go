@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"math"
@@ -17,14 +18,18 @@ type usageResponse struct {
 	RateLimitsSnake      *rateLimit        `json:"rate_limits"`
 	CodeReviewRateLimit  *rateLimit        `json:"code_review_rate_limit"`
 	AdditionalRateLimits []additionalLimit `json:"additional_rate_limits"`
-	Credits              *credits          `json:"credits"`
+	Credits              jsontext.Value    `json:"credits"`
+	SpendControl         jsontext.Value    `json:"spend_control"`
+	RateLimitReachedType jsontext.Value    `json:"rate_limit_reached_type"`
 }
 
 type rateLimit struct {
-	PrimaryWindow   *usageWindow `json:"primary_window"`
-	SecondaryWindow *usageWindow `json:"secondary_window"`
-	Primary         *usageWindow `json:"primary"`
-	Secondary       *usageWindow `json:"secondary"`
+	Allowed         jsontext.Value `json:"allowed"`
+	LimitReached    jsontext.Value `json:"limit_reached"`
+	PrimaryWindow   *usageWindow   `json:"primary_window"`
+	SecondaryWindow *usageWindow   `json:"secondary_window"`
+	Primary         *usageWindow   `json:"primary"`
+	Secondary       *usageWindow   `json:"secondary"`
 }
 
 type usageWindow struct {
@@ -41,11 +46,6 @@ type additionalLimit struct {
 	MeteredFeature string     `json:"metered_feature"`
 	LimitName      string     `json:"limit_name"`
 	RateLimit      *rateLimit `json:"rate_limit"`
-}
-
-type credits struct {
-	Balance   *sourceNumber `json:"balance"`
-	Unlimited *bool         `json:"unlimited"`
 }
 
 type sourceNumber float64
