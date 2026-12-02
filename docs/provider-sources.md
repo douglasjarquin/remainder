@@ -9,7 +9,7 @@ They do not prove a live credential route, current login, revocation state, or p
 ## Review basis
 
 The pinned quota-axi source reviewed here is npm package `quota-axi@0.1.37`, with package `gitHead` `d3190237588cdf51046b27a346ff2e834855bf37`.
-The single current ChatGPT-authenticated Codex route was rechecked in first-party Codex commit `283f34387b7e16bd524d8f3a431f77aa7395471d`, backend-client/rate_limit_resets.rs lines 124-128.
+The single current ChatGPT-authenticated Codex route was rechecked in first-party Codex commit `283f34387b7e16bd524d8f3a431f77aa7395471d`, [codex-rs/backend-client/src/client/rate_limit_resets.rs lines 124-128](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/backend-client/src/client/rate_limit_resets.rs#L124-L128).
 The pinned source does not pin the installed Codex, Claude Code, Grok, or Cursor executable versions, so an authorized lab must record each executable version alongside its observation.
 The source snapshot is [quota-axi commit d319023](https://github.com/kunchenguid/quota-axi/tree/d3190237588cdf51046b27a346ff2e834855bf37), with provider implementations in [src/providers/codex.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts), [src/providers/claude.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/claude.ts), [src/providers/grok.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/grok.ts), and [src/providers/cursor.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/cursor.ts).
 The credential helpers used by the matrix are [src/providers/pi-codex-credential.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/pi-codex-credential.ts) and [src/providers/cursor-cli-credential.ts](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/cursor-cli-credential.ts).
@@ -23,6 +23,21 @@ First-party documentation reviewed on the same date:
 
 The current `prod.cursor.com` Cursor destinations were page-specific when reviewed.
 The older `docs.cursor.com` paths redirected to the generic documentation landing page and are not used as traceability anchors here.
+
+
+## Codex credit availability and control evidence
+
+The Codex credit/control implementation uses only fields visible in the pinned first-party response models.
+[credit_status_details.rs lines 15-27](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/codex-backend-openapi-models/src/models/credit_status_details.rs#L15-L27) prove required boolean `credits.has_credits`, required boolean `credits.unlimited`, and optional nullable string `credits.balance`.
+[spend_control_status_details.rs lines 17-25](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/codex-backend-openapi-models/src/models/spend_control_status_details.rs#L17-L25) prove required boolean `spend_control.reached` and an optional `individual_limit` object.
+[rate_limit_status_details.rs lines 17-34](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/codex-backend-openapi-models/src/models/rate_limit_status_details.rs#L17-L34) prove required boolean `rate_limit.allowed` and required boolean `rate_limit.limit_reached`.
+[rate_limit_status_payload.rs lines 27-53](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/codex-backend-openapi-models/src/models/rate_limit_status_payload.rs#L27-L53) prove the top-level `credits`, `spend_control`, and `rate_limit_reached_type` members, while lines 69-91 bound the recognized reached-type values.
+The first-party TUI treats unlimited credits before any finite balance in [tui/src/status/rate_limits.rs lines 378-399](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/tui/src/status/rate_limits.rs#L378-L399) and treats usable workspace credits as `unlimited || has_credits` in [tui/src/chatwidget/rate_limits.rs lines 184-186](https://github.com/openai/codex/blob/283f34387b7e16bd524d8f3a431f77aa7395471d/codex-rs/tui/src/chatwidget/rate_limits.rs#L184-L186).
+That `unlimited || has_credits` rule also shows that `has_credits=false` is not a contradiction of unlimited credit or a reported positive balance; Remainder preserves those as independent source facts.
+Remainder uses that evidence only to preserve source facts; it does not adopt the TUI's product display decision as spending permission.
+Only the canonical `rate_limit` member is control evidence for `rate_limit.allowed` and `rate_limit.limit_reached`; the legacy `rateLimits` and `rate_limits` compatibility aliases remain window evidence without canonical control provenance.
+The pinned quota-axi implementation independently shows credit balance/unlimited collection at [src/providers/codex.ts lines 916-926](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts#L916-L926), but does not prove extra-usage enablement or spend-cap semantics.
+Those unsupported concepts therefore remain explicit `unknown` values in Remainder JSON v2 metadata.
 
 ## Feasibility matrix
 

@@ -93,7 +93,19 @@ Metadata strings over 512 bytes are omitted before live or cached serialization 
 `applicability.execution` is currently always `unknown`; operator or template mappings are consumer-owned facts and must remain separate from provider-proven metadata.
 `pool.status` `established` is emitted only for evidence-backed shared-pool or jointly limiting relationships; the current provider slice does not establish one.
 Detailed provider evidence and conservative cache-sidecar behavior are defined in [Providers and formats](providers.md#source-binding-and-window-metadata).
-Versioned examples include `json-v2-source-context.json` for a live/cache metadata round trip and `json-v2-legacy-metadata.json` for an old cache record whose facts remain unknown.
+Codex entries can also carry `availability_controls` with tri-state source facts for credit availability, spend-control reached state, ordinary rate-limit allowed/reached state, and the recognized reached type.
+The control group reports unknown applicability and exact per-field source identifiers only for proven facts.
+`extra_usage_enabled` and `spend_cap_status` remain explicit `unknown`; there is no `spending_allowed` field and no positive-balance permission inference.
+Malformed or contradictory control evidence produces scoped partial diagnostics while unrelated valid windows remain available.
+`credits_has_credits=false` remains compatible with a positive balance or unlimited credits because those are independent upstream facts.
+Only canonical `rate_limit.allowed` and `rate_limit.limit_reached` prove the ordinary rate-limit control facts; alias rate-limit containers used for v1 compatibility do not acquire those canonical source identifiers.
+A recognized reached type remains only when it does not contradict those facts: `limit_reached=false` or `allowed=true` suppresses the type and makes the conflicting fact unknown with a scoped partial diagnostic, while missing or unknown `limit_reached` permits the type when `allowed` is not true.
+Credit balances are validated from their exact decimal token before float64 conversion: negative nonzero and unrepresentably small nonzero values are malformed, while genuine zero forms remain usable zero evidence.
+A v1 credits window exists only for non-null balance/unlimited evidence, so empty or control-only `credits` objects keep merge-compatible `no matching evidence` scalar behavior while JSON v2 still reports sourced control facts.
+Old cache records without persisted control evidence render every control state as unknown; refreshed records persist the facts in the bound metadata sidecar with the original observation timestamp.
+A cache sidecar with well-formed but semantically contradictory controls, controls inconsistent with the bound snapshot, or controls for a non-Codex provider is discarded as a whole, including all window metadata.
+The unlimited-credit cross-check is bidirectional: true requires an unlimited bound credits window, while false contradicts one.
+Versioned examples include `json-v2-source-context.json` for a live/cache metadata round trip, `json-v2-legacy-metadata.json` for an old cache record whose facts remain unknown, and `codex-credit-control-examples.json` for the documented Codex credit/control shapes.
 
 ## All providers
 

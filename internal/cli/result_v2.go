@@ -61,12 +61,26 @@ type resultWindowMetadata struct {
 	Pool                resultPool                    `json:"pool"`
 }
 
+type resultAvailabilityControls struct {
+	SourceIdentifiers     []string              `json:"source_identifiers,omitempty"`
+	Applicability         resultApplicability   `json:"applicability"`
+	CreditsHasCredits     evidence.ControlState `json:"credits_has_credits"`
+	CreditsUnlimited      evidence.ControlState `json:"credits_unlimited"`
+	SpendControlReached   evidence.ControlState `json:"spend_control_reached"`
+	RateLimitAllowed      evidence.ControlState `json:"rate_limit_allowed"`
+	RateLimitLimitReached evidence.ControlState `json:"rate_limit_limit_reached"`
+	RateLimitReachedType  string                `json:"rate_limit_reached_type,omitempty"`
+	ExtraUsageEnabled     evidence.ControlState `json:"extra_usage_enabled"`
+	SpendCapStatus        evidence.ControlState `json:"spend_cap_status"`
+}
+
 type resultObservationMetadata struct {
 	Provider      evidence.Provider                          `json:"provider"`
 	Profile       evidence.Profile                           `json:"profile"`
 	ObservedAt    string                                     `json:"observed_at"`
 	SourceBinding resultSourceBinding                        `json:"source_binding"`
 	Windows       map[evidence.WindowID]resultWindowMetadata `json:"windows"`
+	Controls      *resultAvailabilityControls                `json:"availability_controls,omitempty"`
 }
 
 type resultEnvelopeV2 struct {
@@ -97,6 +111,7 @@ func resultMetadata(observations []evidence.Observation) []resultObservationMeta
 		for _, window := range observation.Windows {
 			item.Windows[window.ID] = metadataForWindow(observation.Provider, window)
 		}
+		item.Controls = controlsForResult(observation)
 		metadata = append(metadata, item)
 	}
 	return metadata
@@ -136,6 +151,40 @@ func metadataForWindow(provider evidence.Provider, window evidence.Window) resul
 		result.Category = evidence.WindowCategoryUnknown
 		result.Applicability = resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}
 		result.Pool = resultPool{Status: evidence.PoolStatusUnknown}
+	}
+	return result
+}
+
+func controlsForResult(observation evidence.Observation) *resultAvailabilityControls {
+	if observation.Provider != "codex" {
+		return nil
+	}
+	controls := observation.Controls
+	if controls == nil || !controls.Valid() {
+		controls = evidence.UnknownAvailabilityControls()
+	}
+	result := &resultAvailabilityControls{Applicability: resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}, CreditsHasCredits: controls.CreditsHasCredits, CreditsUnlimited: controls.CreditsUnlimited, SpendControlReached: controls.SpendControlReached, RateLimitAllowed: controls.RateLimitAllowed, RateLimitLimitReached: controls.RateLimitLimitReached, ExtraUsageEnabled: evidence.ControlUnknown, SpendCapStatus: evidence.ControlUnknown}
+	if controls.CreditsHasCredits != evidence.ControlUnknown {
+		result.SourceIdentifiers = append(result.SourceIdentifiers, "credits.has_credits")
+	}
+	if controls.CreditsUnlimited != evidence.ControlUnknown {
+		result.SourceIdentifiers = append(result.SourceIdentifiers, "credits.unlimited")
+	}
+	if controls.SpendControlReached != evidence.ControlUnknown {
+		result.SourceIdentifiers = append(result.SourceIdentifiers, "spend_control.reached")
+	}
+	if controls.RateLimitAllowed != evidence.ControlUnknown {
+		result.SourceIdentifiers = append(result.SourceIdentifiers, "rate_limit.allowed")
+	}
+	if controls.RateLimitLimitReached != evidence.ControlUnknown {
+		result.SourceIdentifiers = append(result.SourceIdentifiers, "rate_limit.limit_reached")
+	}
+	if controls.RateLimitReachedTypeSet {
+		switch controls.RateLimitReachedType {
+		case "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted", "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
+			result.RateLimitReachedType = controls.RateLimitReachedType
+			result.SourceIdentifiers = append(result.SourceIdentifiers, "rate_limit_reached_type.type")
+		}
 	}
 	return result
 }

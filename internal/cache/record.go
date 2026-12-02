@@ -45,13 +45,25 @@ type sourceBindingSidecar struct {
 }
 
 type windowMetadataSidecar struct {
-	SchemaVersion string                 `json:"schema_version"`
-	BindingHash   string                 `json:"binding"`
-	Generation    string                 `json:"generation"`
-	Provider      evidence.Provider      `json:"provider"`
-	ObservedAt    time.Time              `json:"observed_at"`
-	WindowCount   int                    `json:"window_count"`
-	Windows       []storedWindowMetadata `json:"windows"`
+	SchemaVersion string                      `json:"schema_version"`
+	BindingHash   string                      `json:"binding"`
+	Generation    string                      `json:"generation"`
+	Provider      evidence.Provider           `json:"provider"`
+	ObservedAt    time.Time                   `json:"observed_at"`
+	WindowCount   int                         `json:"window_count"`
+	Windows       []storedWindowMetadata      `json:"windows"`
+	Controls      *storedAvailabilityControls `json:"availability_controls,omitempty"`
+}
+
+type storedAvailabilityControls struct {
+	CreditsHasCredits     evidence.ControlState `json:"credits_has_credits"`
+	CreditsUnlimited      evidence.ControlState `json:"credits_unlimited"`
+	SpendControlReached   evidence.ControlState `json:"spend_control_reached"`
+	RateLimitAllowed      evidence.ControlState `json:"rate_limit_allowed"`
+	RateLimitLimitReached evidence.ControlState `json:"rate_limit_limit_reached"`
+	RateLimitReachedType  string                `json:"rate_limit_reached_type,omitempty"`
+	ExtraUsageEnabled     evidence.ControlState `json:"extra_usage_enabled"`
+	SpendCapStatus        evidence.ControlState `json:"spend_cap_status"`
 }
 
 type storedWindowMetadata struct {
@@ -78,6 +90,7 @@ type loadedRecord struct {
 	record                record
 	supplementalFailures  []supplementalFailure
 	windowMetadata        []storedWindowMetadata
+	controls              *evidence.AvailabilityControls
 	sourceBindingVerified bool
 	state                 recordState
 	err                   error
