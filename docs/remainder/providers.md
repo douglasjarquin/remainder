@@ -79,7 +79,10 @@ The reference is not provider account identity, does not prove remote account ow
 It is also distinct from the internal credential fingerprint and raw cache key.
 It never contains the credential, credential contents, raw credential path, internal fingerprint, or cache key.
 When the existing binding cannot be established, or an explicit `--cache=off` invocation bypasses the binding machinery, the status remains `unknown` rather than inventing a source context.
-A refresh carries revision evidence from the same already-open credential file used by the provider read; no additional credential read or provider request is made. If that read-time revision differs from the cache binding, or cannot be proven for a revision-distinct file source, the observation is emitted with `unknown` binding and is not written under the earlier namespace, even when the original path is restored before collection returns.
+A refresh carries revision evidence from the same already-open credential file used by the provider read; no additional credential read or provider request is made.
+If that read-time revision differs from the cache binding, or cannot be proven for a revision-distinct file source, the observation is emitted with `unknown` binding and is not written under the earlier namespace, even when the original path is restored before collection returns.
+This is a read-time guarantee: it covers replacement before or during the credential read, including A→B→A swaps.
+If the credential file is replaced after the credential has already been read for that HTTP request, the completed response accurately identifies the credential revision that authenticated the request, and a subsequent invocation observes the new revision.
 Keychain-backed Claude and Cursor namespaces are stable source contexts but cannot distinguish a Keychain-only credential rotation without another credential read, so live and cached observations on those routes always use `unknown` source binding.
 
 Window metadata contains only evidence Remainder can establish.
@@ -108,6 +111,9 @@ Daily and weekly quota windows are account-applicable percentage restrictions.
 ACU and prompt/flow/flex credit families retain their units and balances with unknown applicability when the response does not establish which SWE invocation or product consumes them.
 
 New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and exact window membership.
+Successful read-time revision verification is stored separately in a sibling mode-0600 `source-binding.json` sidecar bound to the snapshot binding hash, generation, provider, profile, and observation time; it contains no secret, path, internal fingerprint, or cache key.
+A cache hit receives an established reference only when that sidecar strictly decodes and matches the cached generation; missing, corrupt, mismatched, or generation-stale sidecars leave the observation servable but render `unknown` binding.
+Legacy pre-upgrade records therefore render `unknown` binding until refreshed.
 The strict `snapshot.json` observation schema remains unchanged.
 A sidecar is accepted or rejected as a whole: missing, corrupt, mismatched, incomplete, contradictory, or legacy-absent sidecars restore no metadata and their windows render explicit unknown metadata rather than guessed applicability. Contradiction includes category or applicability claims that do not agree with the provider-specific source path and window rules below.
 Account applicability cannot carry a subject, and because the current provider slice supplies no established-pool evidence, any established pool in a sidecar is contradictory and rejects that sidecar.

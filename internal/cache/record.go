@@ -35,6 +35,15 @@ type supplementalFailure struct {
 	ProviderRetryAt *time.Time  `json:"provider_retry_at,omitempty"`
 }
 
+type sourceBindingSidecar struct {
+	SchemaVersion string            `json:"schema_version"`
+	BindingHash   string            `json:"binding"`
+	Generation    string            `json:"generation"`
+	Provider      evidence.Provider `json:"provider"`
+	Profile       evidence.Profile  `json:"profile"`
+	ObservedAt    time.Time         `json:"observed_at"`
+}
+
 type windowMetadataSidecar struct {
 	SchemaVersion string                 `json:"schema_version"`
 	BindingHash   string                 `json:"binding"`
@@ -66,9 +75,10 @@ const (
 )
 
 type loadedRecord struct {
-	record               record
-	supplementalFailures []supplementalFailure
-	windowMetadata       []storedWindowMetadata
-	state                recordState
-	err                  error
+	record                record
+	supplementalFailures  []supplementalFailure
+	windowMetadata        []storedWindowMetadata
+	sourceBindingVerified bool
+	state                 recordState
+	err                   error
 }

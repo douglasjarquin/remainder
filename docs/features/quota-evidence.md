@@ -82,7 +82,9 @@ No minimum is selected across incomparable units or pools, and credits are not a
 
 JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
 The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
-If the credential source is replaced during collection, the fresh observation is not labeled or persisted under the prior revision; Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
+For a file-backed source, read-time verification covers replacement before or during the credential read, including an A→B→A swap; if replacement happens after that file has already been read for a request, the completed response still accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
+Legacy cache entries written before read-time verification sidecars existed render `unknown` source binding until a successful refresh writes a new verified generation.
 Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved as field/value pairs separately from sanitized window IDs with unknown execution applicability.
 Metadata strings are bounded at 512 bytes before live and cache serialization; over-limit optional identifiers are omitted, not truncated, without discarding unrelated windows.
 Consumers must keep operator-declared template relationships outside Remainder and must not treat provider product labels or identical units as joint spendable pools.

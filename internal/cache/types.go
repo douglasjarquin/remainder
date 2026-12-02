@@ -105,9 +105,10 @@ const (
 )
 
 type FetchResult struct {
-	Observation evidence.Observation
-	Err         error
-	SkipPersist bool
+	Observation           evidence.Observation
+	Err                   error
+	SkipPersist           bool
+	SourceBindingVerified bool
 }
 
 type BackoffError struct {
@@ -123,15 +124,16 @@ func (e *BackoffError) Unwrap() error {
 }
 
 type Result struct {
-	Observation     evidence.Observation
-	Generation      string
-	FromCache       bool
-	Warning         Warning
-	CacheError      error
-	CollectionError error
-	FailureKind     FailureKind
-	ProviderRetryAt *time.Time
-	RetryAt         *time.Time
+	Observation           evidence.Observation
+	Generation            string
+	FromCache             bool
+	SourceBindingVerified bool
+	Warning               Warning
+	CacheError            error
+	CollectionError       error
+	FailureKind           FailureKind
+	ProviderRetryAt       *time.Time
+	RetryAt               *time.Time
 }
 
 type Warning string

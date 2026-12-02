@@ -94,10 +94,11 @@ func (a runtimeAdapter) ObserveWithCache(ctx context.Context, request evidence.R
 	freshBindingVerified := false
 	result, err := store.Resolve(ctx, binding, request.Account, policy, func(fetchContext context.Context) cache.FetchResult {
 		observation, verified, fetchErr := observeAndVerifyBinding(fetchContext, provider, request, binding)
-		freshBindingVerified = fetchErr == nil && verified
-		return cache.FetchResult{Observation: observation, Err: fetchErr, SkipPersist: fetchErr == nil && !verified}
+		readTimeVerified := fetchErr == nil && verified && binding.RevisionEvidence == cache.RevisionEvidenceDistinct
+		freshBindingVerified = readTimeVerified
+		return cache.FetchResult{Observation: observation, Err: fetchErr, SkipPersist: fetchErr == nil && !verified, SourceBindingVerified: readTimeVerified}
 	})
-	if reference := cache.SourceBindingReference(binding); result.Observation.Provider != "" && (result.FromCache || freshBindingVerified) && reference != "" {
+	if reference := cache.SourceBindingReference(binding); result.Observation.Provider != "" && ((result.FromCache && result.SourceBindingVerified) || freshBindingVerified) && reference != "" {
 		result.Observation.SourceBinding = evidence.SourceBinding{Reference: reference}
 	}
 	return result, err

@@ -53,6 +53,21 @@ func WindowMetadataProvenanceValid(provider Provider, id WindowID, metadata *Win
 		return true
 	}
 	if len(metadata.SourceIdentifiers) == 0 {
+		if provider == "grok" {
+			kind, unspecified, product := grokProductKind(id)
+			if product {
+				if metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier != kind {
+					return false
+				}
+				if metadata.Applicability.Kind == ApplicabilityProduct {
+					return !unspecified && metadata.Applicability.Subject == kind
+				}
+				return metadata.Applicability.Kind == ApplicabilityUnknown
+			}
+			if metadata.ProviderIdentifier != "" {
+				return false
+			}
+		}
 		if provider == "codex" && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityFeature && metadata.Applicability.Subject == "code_review" && strings.HasPrefix(string(id), "code_review_") {
 			return true
 		}
@@ -101,16 +116,16 @@ func validCodexMetadata(id WindowID, metadata *WindowMetadata) bool {
 	case "additional":
 		return strings.HasPrefix(string(id), "model_") && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityUnknown
 	case "base":
-		validID := string(id) == "five_hour" || string(id) == "weekly" || strings.HasPrefix(string(id), "window_")
-		return validID && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityUnknown
+		baseWindow := string(id) != "credits" && !strings.HasPrefix(string(id), "model_") && !strings.HasPrefix(string(id), "code_review_")
+		return baseWindow && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityUnknown
 	case "code_review":
-		if metadata.Category != WindowCategoryRestriction {
+		if !strings.HasPrefix(string(id), "code_review_") || metadata.Category != WindowCategoryRestriction {
 			return false
 		}
 		if metadata.Applicability.Kind == ApplicabilityUnknown {
 			return true
 		}
-		return metadata.Applicability.Kind == ApplicabilityFeature && metadata.Applicability.Subject == "code_review" && strings.HasPrefix(string(id), "code_review_")
+		return metadata.Applicability.Kind == ApplicabilityFeature && metadata.Applicability.Subject == "code_review"
 	default:
 		return false
 	}
@@ -122,25 +137,55 @@ func validGrokMetadata(id WindowID, metadata *WindowMetadata) bool {
 	}
 	switch metadata.SourceIdentifiers[0] {
 	case "GetGrokCreditsConfigResponse.credits_config.field_1":
-		return string(id) == "credits" && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityUnknown
+		return string(id) == "credits" && metadata.ProviderIdentifier == "" && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityUnknown
 	case "GetGrokCreditsConfigResponse.credits_config.field_12":
-		return string(id) == "prepaid" && metadata.Category == WindowCategoryBalance && metadata.Applicability.Kind == ApplicabilityUnknown
+		return string(id) == "prepaid" && metadata.ProviderIdentifier == "" && metadata.Category == WindowCategoryBalance && metadata.Applicability.Kind == ApplicabilityUnknown
 	case "GetGrokCreditsConfigResponse.credits_config.field_7":
-		if metadata.Category != WindowCategoryRestriction {
+		kind, unspecified, ok := grokProductKind(id)
+		if !ok || metadata.Category != WindowCategoryRestriction {
 			return false
 		}
-		if metadata.Applicability.Kind == ApplicabilityUnknown {
+		if metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier != kind {
+			return false
+		}
+		switch metadata.Applicability.Kind {
+		case ApplicabilityUnknown:
 			return true
-		}
-		if metadata.Applicability.Kind != ApplicabilityProduct {
+		case ApplicabilityProduct:
+			return !unspecified && metadata.Applicability.Subject == kind
+		default:
 			return false
 		}
-		products := map[string]string{"1": "api", "2": "grok_build", "3": "grok_plugins", "4": "chat", "5": "imagine", "6": "voice"}
-		name, ok := products[metadata.Applicability.Subject]
-		return ok && string(id) == "product:"+name
 	default:
 		return metadata.Applicability.Kind == ApplicabilityUnknown
 	}
+}
+
+func grokProductKind(id WindowID) (string, bool, bool) {
+	if !strings.HasPrefix(string(id), "product:") {
+		return "", false, false
+	}
+	name := strings.TrimPrefix(string(id), "product:")
+	products := map[string]string{"api": "1", "grok_build": "2", "grok_plugins": "3", "chat": "4", "imagine": "5", "voice": "6"}
+	if kind, ok := products[name]; ok {
+		return kind, false, true
+	}
+	if name == "unspecified" {
+		return "0", true, true
+	}
+	if strings.HasPrefix(name, "unknown_") {
+		kind := strings.TrimPrefix(name, "unknown_")
+		if kind != "" {
+			valid := true
+			for _, r := range kind {
+				valid = valid && r >= '0' && r <= '9'
+			}
+			if valid {
+				return kind, true, true
+			}
+		}
+	}
+	return "", false, false
 }
 
 func validDevinMetadata(id WindowID, metadata *WindowMetadata) bool {

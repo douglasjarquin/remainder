@@ -130,6 +130,9 @@ func metadataForWindow(provider evidence.Provider, window evidence.Window) resul
 	// No provider in the current supported slice supplies established-pool
 	// evidence; refuse to render even an in-memory contradictory claim.
 	if !evidence.WindowMetadataProvenanceValid(provider, window.ID, metadata) {
+		result.SourceIdentifiers = nil
+		result.ProviderIdentifier = ""
+		result.ProviderIdentifiers = nil
 		result.Category = evidence.WindowCategoryUnknown
 		result.Applicability = resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}
 		result.Pool = resultPool{Status: evidence.PoolStatusUnknown}

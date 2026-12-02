@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/douglasjarquin/remainder/internal/cache"
+	"github.com/douglasjarquin/remainder/internal/claude"
 	"github.com/douglasjarquin/remainder/internal/codex"
 	"github.com/douglasjarquin/remainder/internal/evidence"
 )
@@ -225,10 +227,15 @@ func TestExecuteJSONV2_LegacyCacheRecordKeepsWindowMetadataUnknown(t *testing.T)
 	if code != 0 || requests.Load() != 0 {
 		t.Fatalf("code=%d requests=%d stdout=%q", code, requests.Load(), output)
 	}
-	reference, windows := sourceBindingFacts(t, output)
-	if reference == "" {
-		t.Fatalf("missing source reference: %q", output)
+	envelope := decodeV2Raw(t, output)
+	bindingJSON, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+	if bindingJSON["status"] != "unknown" {
+		t.Fatalf("legacy source_binding=%v stdout=%q", bindingJSON, output)
 	}
+	if _, exists := bindingJSON["reference"]; exists {
+		t.Fatalf("legacy cache acquired source reference: %v", bindingJSON)
+	}
+	windows, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["windows"].(map[string]any)
 	weekly, _ := windows["weekly"].(map[string]any)
 	applicability, _ := weekly["applicability"].(map[string]any)
 	pool, _ := weekly["pool"].(map[string]any)
@@ -367,5 +374,327 @@ func TestExecuteJSONV2_CredentialRestoredAfterReadRemainsUnknownAndUnpersisted(t
 	}
 	if current != initial {
 		t.Fatalf("test did not restore initial credential revision")
+	}
+}
+
+func sourceBindingClaudeAdapter(t *testing.T, now time.Time) (runtimeAdapter, *cache.Store, *atomic.Int32) {
+	t.Helper()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/profile") {
+			fmt.Fprint(w, `{"account":{"uuid":"account-1"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"five_hour":{"utilization":0},"seven_day":{"utilization":20}}`)
+	}))
+	t.Cleanup(server.Close)
+	directory := t.TempDir()
+	authFile := filepath.Join(directory, ".credentials.json")
+	if err := os.WriteFile(authFile, []byte(`{"claudeAiOauth":{"accessToken":"synthetic-claude-secret","expiresAt":1788973200000}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clock := func() time.Time { return now }
+	store := cache.New(filepath.Join(directory, "cache"), cache.Options{Now: clock})
+	adapter := runtimeAdapter{
+		claude:   claude.New(claude.Options{AuthFile: authFile, ProfileEndpoint: server.URL + "/profile", UsageEndpoint: server.URL + "/usage", Client: server.Client(), Timeout: time.Second, Now: clock}),
+		newStore: func() (*cache.Store, error) { return store, nil },
+	}
+	return adapter, store, &requests
+}
+
+func readSourceBindingSidecarMap(t *testing.T, store *cache.Store, binding cache.Binding) map[string]any {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "source-binding.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("source binding sidecar mode=%v", info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(data, &value); err != nil {
+		t.Fatal(err)
+	}
+	if len(value) != 6 || value["schema_version"] != "v1" || value["binding"] == "" || value["generation"] == "" || value["provider"] == "" || value["profile"] == "" || value["observed_at"] == "" {
+		t.Fatalf("sidecar=%v", value)
+	}
+	return value
+}
+
+func TestExecuteJSONV2_ReadTimeVerificationSidecarRoundTripsForFileBackedClaude(t *testing.T) {
+	now := fixedCLINow()
+	adapter, store, requests := sourceBindingClaudeAdapter(t, now)
+	code, live := runJSONV2Provider(t, adapter, now, "claude")
+	if code != 0 || requests.Load() != 2 {
+		t.Fatalf("live code=%d requests=%d stdout=%q", code, requests.Load(), live)
+	}
+	envelope := decodeV2Raw(t, live)
+	bindingJSON, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+	if bindingJSON["status"] != "established" {
+		t.Fatalf("live binding=%v stdout=%q", bindingJSON, live)
+	}
+	binding, err := adapter.claude.CacheBinding(t.Context(), evidence.Request{Provider: "claude", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar := readSourceBindingSidecarMap(t, store, binding)
+	if sidecar["provider"] != "claude" || sidecar["profile"] != "default" {
+		t.Fatalf("sidecar=%v", sidecar)
+	}
+	before := requests.Load()
+	code, cached := runJSONV2Provider(t, adapter, now, "claude", "--cache=only")
+	if code != 0 || requests.Load() != before {
+		t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+	}
+	cachedEnvelope := decodeV2Raw(t, cached)
+	cachedBinding, _ := cachedEnvelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+	if cachedBinding["status"] != "established" || cachedBinding["reference"] != bindingJSON["reference"] {
+		t.Fatalf("cached binding=%v live=%v", cachedBinding, bindingJSON)
+	}
+}
+
+func TestExecuteJSONV2_LegacyFileBackedCacheHitsHaveUnknownSourceBinding(t *testing.T) {
+	now := fixedCLINow()
+	for _, provider := range []string{"codex", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			var adapter runtimeAdapter
+			var requests *atomic.Int32
+			var store *cache.Store
+			if provider == "codex" {
+				var codexRequests *atomic.Int32
+				adapter, store, codexRequests, _ = sourceBindingCodexAdapter(t, now, "synthetic-secret")
+				requests = codexRequests
+			} else {
+				adapter, store, requests = sourceBindingClaudeAdapter(t, now)
+			}
+			run := func(extra ...string) (int, string) {
+				if provider == "codex" {
+					return sourceBindingOutput(t, adapter, now, extra...)
+				}
+				return runJSONV2Provider(t, adapter, now, provider, extra...)
+			}
+			code, live := run()
+			if code != 0 {
+				t.Fatalf("seed code=%d stdout=%q", code, live)
+			}
+			var binding cache.Binding
+			var err error
+			if provider == "codex" {
+				binding, err = adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+			} else {
+				binding, err = adapter.claude.CacheBinding(t.Context(), evidence.Request{Provider: "claude", Profile: "default"})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			cacheDir := filepath.Dir(store.SnapshotPath(binding))
+			if err := os.Remove(filepath.Join(cacheDir, "source-binding.json")); err != nil {
+				t.Fatal(err)
+			}
+			if provider == "claude" {
+				// Claude has no window metadata sidecar; Codex deliberately retains
+				// its valid metadata sidecar to prove it cannot substitute for
+				// read-time source verification.
+				_ = os.Remove(filepath.Join(cacheDir, "window-metadata.json"))
+			}
+			before := requests.Load()
+			code, cached := run("--cache=only")
+			if code != 0 || requests.Load() != before {
+				t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+			}
+			envelope := decodeV2Raw(t, cached)
+			bindingJSON, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+			if bindingJSON["status"] != "unknown" {
+				t.Fatalf("legacy cache binding=%v stdout=%q", bindingJSON, cached)
+			}
+			if _, exists := bindingJSON["reference"]; exists {
+				t.Fatalf("legacy cache carried reference: %v", bindingJSON)
+			}
+		})
+	}
+}
+
+func TestExecuteJSONV2_InvalidVerificationSidecarDowngradesCacheHitOnly(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(map[string]any) []byte
+	}{
+		{"corrupt", func(map[string]any) []byte { return []byte(`{"schema_version":`) }},
+		{"unknown member", func(value map[string]any) []byte { value["extra"] = true; data, _ := json.Marshal(value); return data }},
+		{"binding mismatch", func(value map[string]any) []byte {
+			value["binding"] = "wrong"
+			data, _ := json.Marshal(value)
+			return data
+		}},
+		{"generation stale", func(value map[string]any) []byte {
+			value["generation"] = "00000000000000000000000000000000"
+			data, _ := json.Marshal(value)
+			return data
+		}},
+		{"observed_at mismatch", func(value map[string]any) []byte {
+			value["observed_at"] = "2026-09-09T16:00:01Z"
+			data, _ := json.Marshal(value)
+			return data
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := fixedCLINow()
+			adapter, store, requests, _ := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+			code, live := sourceBindingOutput(t, adapter, now)
+			if code != 0 {
+				t.Fatalf("seed code=%d stdout=%q", code, live)
+			}
+			binding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := readSourceBindingSidecarMap(t, store, binding)
+			path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "source-binding.json")
+			if err := os.WriteFile(path, test.mutate(value), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			before := requests.Load()
+			code, cached := sourceBindingOutput(t, adapter, now, "--cache=only")
+			if code != 0 || requests.Load() != before {
+				t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+			}
+			envelope := decodeV2Raw(t, cached)
+			bindingJSON, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+			if bindingJSON["status"] != "unknown" {
+				t.Fatalf("binding=%v stdout=%q", bindingJSON, cached)
+			}
+		})
+	}
+}
+
+func rewriteWindowSidecarForCLI(t *testing.T, path string, mutate func(map[string]any)) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var value map[string]any
+	if err := json.Unmarshal(data, &value); err != nil {
+		t.Fatal(err)
+	}
+	mutate(value)
+	data, err = json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func metadataWindowsAllUnknown(t *testing.T, output string) map[string]any {
+	t.Helper()
+	envelope := decodeV2Raw(t, output)
+	windows, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["windows"].(map[string]any)
+	for id, raw := range windows {
+		window, _ := raw.(map[string]any)
+		applicability, _ := window["applicability"].(map[string]any)
+		pool, _ := window["pool"].(map[string]any)
+		if window["category"] != "unknown" || applicability["kind"] != "unknown" || pool["status"] != "unknown" {
+			t.Fatalf("window %s metadata=%v stdout=%q", id, window, output)
+		}
+		if strings.Contains(fmt.Sprint(window), "rate_limit") || strings.Contains(fmt.Sprint(window), "credits_config") {
+			t.Fatalf("contradictory provenance rendered for %s: %v", id, window)
+		}
+	}
+	return windows
+}
+
+func TestExecuteJSONV2_ForgedCodexWindowSourceRejectsWholeMetadataSidecar(t *testing.T) {
+	now := fixedCLINow()
+	adapter, store, requests, _ := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+	code, live := sourceBindingOutput(t, adapter, now)
+	if code != 0 {
+		t.Fatalf("seed code=%d stdout=%q", code, live)
+	}
+	binding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "window-metadata.json")
+	rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
+		for _, raw := range sidecar["windows"].([]any) {
+			window := raw.(map[string]any)
+			if window["id"] == "model_gpt-test_window_3600" {
+				window["source_identifiers"] = []any{"code_review_rate_limit.primary_window"}
+				window["applicability"] = map[string]any{"kind": "unknown"}
+			}
+		}
+	})
+	before := requests.Load()
+	code, cached := sourceBindingOutput(t, adapter, now, "--cache=only")
+	if code != 0 || requests.Load() != before {
+		t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+	}
+	metadataWindowsAllUnknown(t, cached)
+}
+
+func TestExecuteJSONV2_ForgedGrokRawProductKindRejectsWholeMetadataSidecar(t *testing.T) {
+	now := fixedCLINow()
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := cache.Binding{Provider: "grok", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "grok_auth", CredentialFingerprint: "synthetic", RevisionEvidence: cache.RevisionEvidenceDistinct}
+	amount := evidence.JSONNumber("80")
+	metadata := func(source, providerID string, applicability evidence.WindowApplicability, category evidence.WindowCategory) *evidence.WindowMetadata {
+		return &evidence.WindowMetadata{SourceIdentifiers: []string{source}, ProviderIdentifier: providerID, Category: category, Applicability: applicability, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
+	}
+	observation := evidence.Observation{SchemaVersion: evidence.SchemaV1, Provider: "grok", Profile: "default", Account: evidence.AccountIdentity{LastObserved: "acct", Binding: evidence.IdentityVerified}, Source: evidence.SourceIdentity{Kind: "native_file_http", Name: "grok_auth"}, ObservedAt: now, Freshness: evidence.FreshFresh, Outcome: evidence.OutcomeComplete, Windows: []evidence.Window{
+		{ID: "credits", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "credits_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: metadata("GetGrokCreditsConfigResponse.credits_config.field_1", "", evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, evidence.WindowCategoryRestriction)},
+		{ID: "product:api", Scope: evidence.Scope("product:api"), Unit: "percent", Limits: []evidence.Limit{{ID: "product_api_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: metadata("GetGrokCreditsConfigResponse.credits_config.field_7", "1", evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, evidence.WindowCategoryRestriction)},
+	}}
+	if err := observation.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put(t.Context(), binding, observation); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "window-metadata.json")
+	rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
+		for _, raw := range sidecar["windows"].([]any) {
+			window := raw.(map[string]any)
+			if window["id"] == "product:api" {
+				window["provider_identifier"] = "99"
+			}
+		}
+	})
+	source := &v2FixtureNativeSource{binding: binding, observation: evidence.Observation{}}
+	adapter := runtimeAdapter{grok: source, newStore: func() (*cache.Store, error) { return store, nil }}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=grok", "--profile=default", "--format=json-v2", "--cache=only"}, &stdout, &stderr, "test", now, adapter)
+	if code != 0 || source.calls != 0 || stderr.Len() != 0 {
+		t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, source.calls, stdout.String(), stderr.String())
+	}
+	metadataWindowsAllUnknown(t, stdout.String())
+}
+
+func TestMetadataForWindowSuppressesContradictoryProvenance(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		provider evidence.Provider
+		id       evidence.WindowID
+		metadata *evidence.WindowMetadata
+	}{
+		{"codex forged source", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{SourceIdentifiers: []string{"code_review_rate_limit.primary_window"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"grok raw kind", "grok", "product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, ProviderIdentifier: "99", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := metadataForWindow(test.provider, evidence.Window{ID: test.id, Metadata: test.metadata})
+			if len(result.SourceIdentifiers) != 0 || result.ProviderIdentifier != "" || len(result.ProviderIdentifiers) != 0 {
+				t.Fatalf("contradictory provenance rendered: %+v", result)
+			}
+			if result.Category != evidence.WindowCategoryUnknown || result.Applicability.Kind != evidence.ApplicabilityUnknown || result.Pool.Status != evidence.PoolStatusUnknown {
+				t.Fatalf("contradictory metadata rendered: %+v", result)
+			}
+		})
 	}
 }
