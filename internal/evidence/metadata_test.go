@@ -72,3 +72,50 @@ func TestWindowMetadataProvenanceValidCodexProviderIdentifierPrecedence(t *testi
 		})
 	}
 }
+
+func TestWindowMetadataProvenanceValidEmptySourceStillValidatesIdentifiers(t *testing.T) {
+	unknown := WindowApplicability{Kind: ApplicabilityUnknown}
+	metadata := func(providerID string, identifiers ...ProviderIdentifier) *WindowMetadata {
+		result := provenanceMetadata(nil, providerID, WindowCategoryRestriction, unknown)
+		result.ProviderIdentifiers = identifiers
+		return result
+	}
+	for _, test := range []struct {
+		name     string
+		metadata *WindowMetadata
+		want     bool
+	}{
+		{"legitimate distinct raw fields", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}, ProviderIdentifier{Field: "limit_name", Value: "Test model"}), true},
+		{"conflict", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "other-model"}, ProviderIdentifier{Field: "limit_name", Value: "Test model"}), false},
+		{"duplicate field", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}, ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}), false},
+		{"unknown field", metadata("gpt-test", ProviderIdentifier{Field: "model", Value: "gpt-test"}), false},
+		{"wrong window category", provenanceMetadata(nil, "", WindowCategoryBalance, unknown), false},
+		{"established pool", func() *WindowMetadata {
+			result := provenanceMetadata(nil, "", WindowCategoryRestriction, unknown)
+			result.Pool = WindowPool{Status: PoolStatusEstablished, ID: "arbitrary"}
+			return result
+		}(), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := WindowMetadataProvenanceValid("codex", "model_gpt-test_window_3600", test.metadata); got != test.want {
+				t.Fatalf("valid=%v want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWindowMetadataProvenanceValidEmptySourceRejectsAffirmativeApplicability(t *testing.T) {
+	for _, kind := range []ApplicabilityKind{ApplicabilityAccount, ApplicabilityProduct, ApplicabilityFeature} {
+		metadata := provenanceMetadata(nil, "", WindowCategoryRestriction, WindowApplicability{Kind: kind, Subject: "subject"})
+		if kind == ApplicabilityAccount {
+			metadata.Applicability.Subject = ""
+		}
+		if WindowMetadataProvenanceValid("devin", "daily", metadata) {
+			t.Fatalf("empty source accepted %s applicability", kind)
+		}
+	}
+	grokProduct := provenanceMetadata(nil, "1", WindowCategoryRestriction, WindowApplicability{Kind: ApplicabilityProduct, Subject: "1"})
+	if WindowMetadataProvenanceValid("grok", "product:api", grokProduct) {
+		t.Fatal("empty source accepted grok product applicability")
+	}
+}

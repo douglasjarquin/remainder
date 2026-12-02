@@ -52,26 +52,17 @@ func WindowMetadataProvenanceValid(provider Provider, id WindowID, metadata *Win
 	if metadata == nil {
 		return true
 	}
+	if metadata.Pool.Status != PoolStatusUnknown || metadata.Pool.ID != "" || len(metadata.Pool.JointlyLimits) != 0 {
+		return false
+	}
+	if provider == "codex" && !validCodexProviderIdentifiers(metadata) {
+		return false
+	}
+	if provider == "grok" && !validGrokProviderIdentifier(id, metadata.ProviderIdentifier) {
+		return false
+	}
 	if len(metadata.SourceIdentifiers) == 0 {
-		if provider == "grok" {
-			kind, unspecified, product := grokProductKind(id)
-			if product {
-				if metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier != kind {
-					return false
-				}
-				if metadata.Applicability.Kind == ApplicabilityProduct {
-					return !unspecified && metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier == kind && metadata.Applicability.Subject == kind
-				}
-				return metadata.Applicability.Kind == ApplicabilityUnknown
-			}
-			if metadata.ProviderIdentifier != "" {
-				return false
-			}
-		}
-		if provider == "codex" && metadata.Category == WindowCategoryRestriction && metadata.Applicability.Kind == ApplicabilityFeature && metadata.Applicability.Subject == "code_review" && strings.HasPrefix(string(id), "code_review_") {
-			return true
-		}
-		return metadata.Applicability.Kind == ApplicabilityUnknown
+		return metadata.Applicability.Kind == ApplicabilityUnknown && metadata.Applicability.Subject == "" && validEmptySourceWindowCategory(provider, id, metadata.Category)
 	}
 	switch provider {
 	case "codex":
@@ -82,6 +73,38 @@ func WindowMetadataProvenanceValid(provider Provider, id WindowID, metadata *Win
 		return validDevinMetadata(id, metadata)
 	default:
 		return metadata.Applicability.Kind == ApplicabilityUnknown
+	}
+}
+
+func validEmptySourceWindowCategory(provider Provider, id WindowID, category WindowCategory) bool {
+	switch provider {
+	case "codex":
+		if string(id) == "credits" {
+			return category == WindowCategoryBalance
+		}
+		return category == WindowCategoryRestriction
+	case "grok":
+		switch {
+		case string(id) == "prepaid":
+			return category == WindowCategoryBalance
+		case string(id) == "credits" || strings.HasPrefix(string(id), "product:"):
+			return category == WindowCategoryRestriction
+		default:
+			return category == WindowCategoryUnknown
+		}
+	case "devin":
+		switch string(id) {
+		case "daily", "weekly":
+			return category == WindowCategoryRestriction
+		case "acu":
+			return category == WindowCategoryAllowance
+		case "prompt_credits", "flow_credits", "flex_credits":
+			return category == WindowCategoryBalance
+		default:
+			return category == WindowCategoryUnknown
+		}
+	default:
+		return category == WindowCategoryUnknown
 	}
 }
 
@@ -157,6 +180,14 @@ func validCodexMetadata(id WindowID, metadata *WindowMetadata) bool {
 	default:
 		return false
 	}
+}
+
+func validGrokProviderIdentifier(id WindowID, providerIdentifier string) bool {
+	kind, _, product := grokProductKind(id)
+	if product {
+		return providerIdentifier == "" || providerIdentifier == kind
+	}
+	return providerIdentifier == ""
 }
 
 func validGrokMetadata(id WindowID, metadata *WindowMetadata) bool {

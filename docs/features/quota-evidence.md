@@ -87,9 +87,14 @@ No minimum is selected across incomparable units or pools, and credits are not a
 
 JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
 The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
-For a file-backed source, read-time verification compares the revision metadata of the file actually opened and read; it covers in-place modification during that read and credential replacement before the open, including an A→B→A swap. If a directory replacement happens after the file has already been opened and read for a request, the completed response still accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+For a file-backed source, read-time verification compares the revision metadata of the file actually opened and read.
+A different stable credential opened after initial binding is returned as a fresh observation with unknown binding and is not persisted under the old namespace.
+In-place modification detected during the Codex credential read fails that read before any HTTP request.
+An atomic directory rename after the descriptor was opened does not change the original file A read through that descriptor, so the completed response accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
 Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
 Legacy cache entries written before read-time verification sidecars existed render `unknown` source binding until a successful refresh writes a new verified generation.
+Including `ctime` in the file-backed fingerprint is an intentional cache-namespace upgrade boundary: pre-`ctime` entries remain under the old namespace key, so upgrading starts cold for file-backed providers; `--cache=only` reports unavailable and exits 1 until a normal refresh fetches successfully and writes a new `ctime`-bound snapshot plus `source-binding.json`.
+A legacy or pre-verification snapshot already under the current namespace key that lacks a valid `source-binding.json` remains servable under existing cache policy with `source_binding.status` `unknown`.
 Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved as field/value pairs separately from sanitized window IDs with unknown execution applicability.
 Metadata strings are bounded at 512 bytes before live and cache serialization; over-limit optional identifiers are omitted, not truncated, without discarding unrelated windows.
 Consumers must keep operator-declared template relationships outside Remainder and must not treat provider product labels or identical units as joint spendable pools.

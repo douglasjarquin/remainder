@@ -764,6 +764,81 @@ func TestExecuteJSONV2_ForgedGrokMissingRawProductKindRejectsWholeMetadataSideca
 	assertIncomplete()
 }
 
+func TestExecuteJSONV2_ForgedCodexEmptySourceInvalidIdentifiersRejectWholeMetadataSidecar(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		providerID  string
+		identifiers []any
+	}{
+		{"conflict", "gpt-test", []any{map[string]any{"field": "metered_feature", "value": "other-model"}, map[string]any{"field": "limit_name", "value": "Test model"}}},
+		{"duplicate field", "gpt-test", []any{map[string]any{"field": "metered_feature", "value": "gpt-test"}, map[string]any{"field": "metered_feature", "value": "gpt-test"}}},
+		{"unknown field", "gpt-test", []any{map[string]any{"field": "model", "value": "gpt-test"}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := fixedCLINow()
+			adapter, store, requests, _ := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+			code, live := sourceBindingOutput(t, adapter, now)
+			if code != 0 {
+				t.Fatalf("seed code=%d stdout=%q", code, live)
+			}
+			binding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "window-metadata.json")
+			rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
+				for _, raw := range sidecar["windows"].([]any) {
+					window := raw.(map[string]any)
+					if window["id"] == "model_gpt-test_window_3600" {
+						delete(window, "source_identifiers")
+						window["provider_identifier"] = test.providerID
+						window["provider_identifiers"] = test.identifiers
+						window["applicability"] = map[string]any{"kind": "unknown"}
+					}
+				}
+			})
+			before := requests.Load()
+			code, cached := sourceBindingOutput(t, adapter, now, "--cache=only")
+			if code != 0 || requests.Load() != before {
+				t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+			}
+			metadataWindowsAllUnknown(t, cached)
+		})
+	}
+}
+
+func TestExecuteJSONV2_ForgedGrokMissingSourceWithRawProductKindRejectsWholeMetadataSidecar(t *testing.T) {
+	now := fixedCLINow()
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := cache.Binding{Provider: "grok", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "grok_auth", CredentialFingerprint: "synthetic", RevisionEvidence: cache.RevisionEvidenceDistinct}
+	amount := evidence.JSONNumber("80")
+	metadata := func(source, providerID string, applicability evidence.WindowApplicability, category evidence.WindowCategory) *evidence.WindowMetadata {
+		sources := []string{}
+		if source != "" {
+			sources = []string{source}
+		}
+		return &evidence.WindowMetadata{SourceIdentifiers: sources, ProviderIdentifier: providerID, Category: category, Applicability: applicability, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
+	}
+	observation := evidence.Observation{SchemaVersion: evidence.SchemaV1, Provider: "grok", Profile: "default", Account: evidence.AccountIdentity{LastObserved: "acct", Binding: evidence.IdentityVerified}, Source: evidence.SourceIdentity{Kind: "native_file_http", Name: "grok_auth"}, ObservedAt: now, Freshness: evidence.FreshFresh, Outcome: evidence.OutcomeComplete, Windows: []evidence.Window{
+		{ID: "credits", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "credits_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: metadata("GetGrokCreditsConfigResponse.credits_config.field_1", "", evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, evidence.WindowCategoryRestriction)},
+		{ID: "product:api", Scope: evidence.Scope("product:api"), Unit: "percent", Limits: []evidence.Limit{{ID: "product_api_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: metadata("", "1", evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, evidence.WindowCategoryRestriction)},
+	}}
+	if err := observation.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put(t.Context(), binding, observation); err != nil {
+		t.Fatal(err)
+	}
+	source := &v2FixtureNativeSource{binding: binding, observation: evidence.Observation{}}
+	adapter := runtimeAdapter{grok: source, newStore: func() (*cache.Store, error) { return store, nil }}
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=grok", "--profile=default", "--format=json-v2", "--cache=only"}, &stdout, &stderr, "test", now, adapter)
+	if code != 0 || source.calls != 0 || stderr.Len() != 0 {
+		t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, source.calls, stdout.String(), stderr.String())
+	}
+	metadataWindowsAllUnknown(t, stdout.String())
+}
+
 func TestMetadataForWindowSuppressesContradictoryProvenance(t *testing.T) {
 	for _, test := range []struct {
 		name     string
@@ -773,7 +848,11 @@ func TestMetadataForWindowSuppressesContradictoryProvenance(t *testing.T) {
 	}{
 		{"codex forged source", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{SourceIdentifiers: []string{"code_review_rate_limit.primary_window"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 		{"codex identifier conflict", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{SourceIdentifiers: []string{"additional_rate_limits[0].rate_limit.primary_window"}, ProviderIdentifier: "gpt-test", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "metered_feature", Value: "other-model"}, {Field: "limit_name", Value: "gpt-test"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"codex empty source identifier conflict", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{ProviderIdentifier: "gpt-test", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "metered_feature", Value: "other-model"}, {Field: "limit_name", Value: "Test model"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"codex empty source duplicate identifier field", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{ProviderIdentifier: "gpt-test", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "metered_feature", Value: "gpt-test"}, {Field: "metered_feature", Value: "gpt-test"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"codex empty source unknown identifier field", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{ProviderIdentifier: "gpt-test", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "model", Value: "gpt-test"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 		{"grok raw kind", "grok", "product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, ProviderIdentifier: "99", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"grok missing source with raw kind", "grok", "product:api", &evidence.WindowMetadata{ProviderIdentifier: "1", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 		{"grok missing raw kind", "grok", "product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 		{"grok missing source and raw kind", "grok", "product:api", &evidence.WindowMetadata{Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 	} {
