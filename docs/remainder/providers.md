@@ -75,6 +75,10 @@ When a window or scope filter selects a subset, only that subset appears.
 An established `reference` is an opaque local `sbv1_` value derived through a domain-separated hash from the existing provider/profile, response-boundary, source-kind/name, and credential-revision binding inputs.
 The same selected context therefore produces the same reference on a live observation and an eligible cache hit.
 A different selected source or a replaced credential revision is a different binding and cannot silently reuse the old reference.
+A file-backed credential revision fingerprint is metadata-only: `path, size, mtime, ctime, mode, dev, ino`.
+Eligible cache hits inspect those fields and never read credential contents or hash them.
+The kernel-maintained `ctime` cannot be restored with the user-controlled `mtime`, so a same-size rewrite followed by `mtime` restoration is a different revision when the filesystem records the change.
+The residual boundary is the filesystem's POSIX stat timestamp granularity: two metadata writes inside one granularity tick can remain indistinguishable, and cache hits deliberately do not perform content hashing or credential-content reads to resolve that residue.
 The reference is not provider account identity, does not prove remote account ownership, and cannot prove that two credential files belong to one subscription.
 It is also distinct from the internal credential fingerprint and raw cache key.
 It never contains the credential, credential contents, raw credential path, internal fingerprint, or cache key.
@@ -82,7 +86,8 @@ When the existing binding cannot be established, or an explicit `--cache=off` in
 A refresh carries revision evidence from the same already-open credential file used by the provider read; no additional credential read or provider request is made.
 If that read-time revision differs from the cache binding, or cannot be proven for a revision-distinct file source, the observation is emitted with `unknown` binding and is not written under the earlier namespace, even when the original path is restored before collection returns.
 This is a read-time guarantee: it covers replacement before or during the credential read, including A→B→A swaps.
-If the credential file is replaced after the credential has already been read for that HTTP request, the completed response accurately identifies the credential revision that authenticated the request, and a subsequent invocation observes the new revision.
+An already-open descriptor cannot observe a later directory rename.
+If the credential file is replaced after the credential has already been opened and read for that HTTP request, the completed response accurately identifies the credential revision that authenticated the request, and a subsequent invocation observes the new revision.
 Keychain-backed Claude and Cursor namespaces are stable source contexts but cannot distinguish a Keychain-only credential rotation without another credential read, so live and cached observations on those routes always use `unknown` source binding.
 
 Window metadata contains only evidence Remainder can establish.
@@ -111,7 +116,8 @@ Daily and weekly quota windows are account-applicable percentage restrictions.
 ACU and prompt/flow/flex credit families retain their units and balances with unknown applicability when the response does not establish which SWE invocation or product consumes them.
 
 New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and exact window membership.
-Successful read-time revision verification is stored separately in a sibling mode-0600 `source-binding.json` sidecar bound to the snapshot binding hash, generation, provider, profile, and observation time; it contains no secret, path, internal fingerprint, or cache key.
+Successful read-time revision verification is stored separately in a sibling mode-0600 `source-binding.json` sidecar bound to the snapshot generation, provider, profile, and observation time.
+That private sidecar stores the cache directory's internal `binding` hash only to match the snapshot; public JSON v2 emits only the domain-separated `sbv1_` reference and never exposes the cache key, internal `binding` hash, or credential fingerprint.
 A cache hit receives an established reference only when that sidecar strictly decodes and matches the cached generation; missing, corrupt, mismatched, or generation-stale sidecars leave the observation servable but render `unknown` binding.
 Legacy pre-upgrade records therefore render `unknown` binding until refreshed.
 The strict `snapshot.json` observation schema remains unchanged.

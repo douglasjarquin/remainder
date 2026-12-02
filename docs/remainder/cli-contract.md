@@ -69,8 +69,13 @@ The embedded v1 observations remain authoritative for timestamps, units, values,
 Its `reference` is an opaque `sbv1_` value whose only supported comparisons are equality and inequality.
 The same selected context produces the same reference on live and cache-hit paths.
 A different selected source or credential revision produces a distinct reference, while `unknown` means no reference is available.
-File-backed read-time verification detects replacement before or during the credential read, including an A→B→A swap; in those cases the fresh observation remains available with `unknown` binding and is not cached under the old binding.
-If replacement happens after the credential file has already been read for that HTTP request, the completed response accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+A file-backed credential revision fingerprint is metadata-only: `path, size, mtime, ctime, mode, dev, ino`.
+Eligible cache hits inspect those fields and never read credential contents or hash them.
+The kernel-maintained `ctime` cannot be restored with the user-controlled `mtime`, so a same-size rewrite followed by `mtime` restoration is a different revision when the filesystem records the change.
+The residual boundary is the filesystem's POSIX stat timestamp granularity: two metadata writes inside one granularity tick can remain indistinguishable, and cache hits deliberately do not perform content hashing or credential-content reads to resolve that residue.
+File-backed read-time verification compares the revision metadata of the file actually opened and read; it detects in-place modification during that read and credential replacement before the open, including an A→B→A swap. In those cases the fresh observation remains available with `unknown` binding and is not cached under the old binding.
+An already-open descriptor cannot observe a later directory rename.
+If replacement happens after the credential file has already been opened and read for that HTTP request, the completed response accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
 Cache entries written before the read-time verification sidecar existed render `unknown` binding until refreshed.
 Claude and Cursor macOS Keychain bindings do not distinguish Keychain-only credential revisions, so those routes report `unknown` on both live and cached observations.
 The reference is not a provider account ID, does not prove remote account ownership, and is not safe to use as a cache key, credential fingerprint, secret, or cross-machine identity.

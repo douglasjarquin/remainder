@@ -40,7 +40,7 @@ func TestExecute_native_Claude_supports_compact_JSON_and_scalar(t *testing.T) {
 	}
 }
 
-func TestRuntimeAdapter_Claude_cache_hit_does_not_read_auth_body_or_call_HTTP(t *testing.T) {
+func TestRuntimeAdapter_Claude_cache_hit_does_not_call_HTTP(t *testing.T) {
 	now := fixedCLINow()
 	fixture := claudeRuntimeAdapter(t)
 	adapter := fixture.adapter
@@ -49,17 +49,6 @@ func TestRuntimeAdapter_Claude_cache_hit_does_not_read_auth_body_or_call_HTTP(t 
 	request := evidence.Request{Provider: "claude", Profile: "default"}
 	first, err := adapter.ObserveWithCache(t.Context(), request, cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Minute})
 	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(fixture.authFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	malformed := []byte(strings.Repeat("{", int(info.Size())))
-	if err := os.WriteFile(fixture.authFile, malformed, info.Mode()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(fixture.authFile, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	second, err := adapter.ObserveWithCache(t.Context(), request, cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Minute})

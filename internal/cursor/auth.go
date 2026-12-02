@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const maxAuthBytes = 1 << 20
@@ -129,9 +131,7 @@ func authFileOwnedBy(info os.FileInfo, uid int) bool {
 func authFileSameMetadata(before, after os.FileInfo, uid int) bool {
 	return after.Mode().IsRegular() &&
 		authFileOwnedBy(after, uid) &&
-		os.SameFile(before, after) &&
-		after.Size() == before.Size() &&
-		after.ModTime().Equal(before.ModTime())
+		filestat.SameRevision(before, after)
 }
 
 func authFileStable(before, after os.FileInfo, bytesRead, uid int) bool {

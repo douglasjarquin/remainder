@@ -69,6 +69,11 @@ Help, version, and validation perform no credential, provider, cache, network, t
 An eligible cache hit reads only the selected auth file metadata and the bounded cache record.
 It retains the provider observation time and labels identity as historical because metadata does not prove the current login.
 
+A file-backed credential revision fingerprint is metadata-only: `path, size, mtime, ctime, mode, dev, ino`.
+Eligible cache hits inspect those fields and never read credential contents or hash them.
+The kernel-maintained `ctime` cannot be restored with the user-controlled `mtime`, so a same-size rewrite followed by `mtime` restoration is a different revision when the filesystem records the change.
+The residual boundary is the filesystem's POSIX stat timestamp granularity: two metadata writes inside one granularity tick can remain indistinguishable, and cache hits deliberately do not perform content hashing or credential-content reads to resolve that residue.
+
 An uncached Codex/default request reads only the selected auth file and performs one bounded read-only usage operation.
 
 Pace is calculated independently for each applicable percentage window.
@@ -82,7 +87,7 @@ No minimum is selected across incomparable units or pools, and credits are not a
 
 JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
 The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
-For a file-backed source, read-time verification covers replacement before or during the credential read, including an A→B→A swap; if replacement happens after that file has already been read for a request, the completed response still accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+For a file-backed source, read-time verification compares the revision metadata of the file actually opened and read; it covers in-place modification during that read and credential replacement before the open, including an A→B→A swap. If a directory replacement happens after the file has already been opened and read for a request, the completed response still accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
 Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
 Legacy cache entries written before read-time verification sidecars existed render `unknown` source binding until a successful refresh writes a new verified generation.
 Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved as field/value pairs separately from sanitized window IDs with unknown execution applicability.

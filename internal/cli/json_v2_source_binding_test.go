@@ -81,6 +81,14 @@ func (s *replacingCodexSource) Observe(ctx context.Context, request evidence.Req
 	return s.inner.Observe(ctx, request)
 }
 
+func (s *replacingCodexSource) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
+	observer, ok := s.inner.(bindingObservingAdapter)
+	if !ok {
+		return evidence.Observation{}, cache.Binding{}, false, fmt.Errorf("inner source lacks read-time binding")
+	}
+	return observer.ObserveWithBinding(ctx, request)
+}
+
 func (s *replacingCodexSource) CacheBinding(ctx context.Context, request evidence.Request) (cache.Binding, error) {
 	binding, err := s.inner.CacheBinding(ctx, request)
 	if err == nil && !s.replaced {
@@ -177,8 +185,41 @@ func TestExecuteJSONV2_SourceBindingStableAcrossLiveAndCacheAndDistinctAcrossRev
 		}
 	}
 
-	if err := os.WriteFile(authFile, []byte(`{"tokens":{"access_token":"synthetic-secret-replaced","account_id":"acct-test"}}`), 0o600); err != nil {
+	info, err := os.Stat(authFile)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := os.WriteFile(authFile, []byte(`{"tokens":{"access_token":"replaced-secret!","account_id":"acct-test"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(authFile, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	replacedBinding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; replacedBinding == binding && attempt < 20; attempt++ {
+		time.Sleep(2 * time.Millisecond)
+		if err := os.WriteFile(authFile, []byte(`{"tokens":{"access_token":"replaced-secret!","account_id":"acct-test"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(authFile, info.ModTime(), info.ModTime()); err != nil {
+			t.Fatal(err)
+		}
+		replacedBinding, err = adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if replacedBinding == binding {
+		t.Fatal("same-size mtime-restored rewrite did not advance the revision fingerprint")
+	}
+	before = requests.Load()
+	var staleOut, staleErr bytes.Buffer
+	staleCode := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--format=json-v2", "--cache=only"}, &staleOut, &staleErr, "test", now, adapter)
+	if requests.Load() != before || strings.Contains(staleOut.String(), liveReference) {
+		t.Fatalf("same-size mtime-restored cache-only served stale revision: code=%d requests=%d before=%d stdout=%q stderr=%q", staleCode, requests.Load(), before, staleOut.String(), staleErr.String())
 	}
 	code, replaced := sourceBindingOutput(t, adapter, now, "--refresh")
 	if code != 0 {
@@ -368,12 +409,9 @@ func TestExecuteJSONV2_CredentialRestoredAfterReadRemainsUnknownAndUnpersisted(t
 	if _, err := os.Stat(store.SnapshotPath(initial)); !os.IsNotExist(err) {
 		t.Fatalf("restored-credential observation persisted under initial binding: %v", err)
 	}
-	current, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if current != initial {
-		t.Fatalf("test did not restore initial credential revision")
+	body, err := os.ReadFile(authFile)
+	if err != nil || !strings.Contains(string(body), "synthetic-secret") {
+		t.Fatalf("test did not restore initial credential content: %q/%v", body, err)
 	}
 }
 
@@ -640,7 +678,35 @@ func TestExecuteJSONV2_ForgedCodexWindowSourceRejectsWholeMetadataSidecar(t *tes
 	metadataWindowsAllUnknown(t, cached)
 }
 
-func TestExecuteJSONV2_ForgedGrokRawProductKindRejectsWholeMetadataSidecar(t *testing.T) {
+func TestExecuteJSONV2_ForgedCodexProviderIdentifierConflictRejectsWholeMetadataSidecar(t *testing.T) {
+	now := fixedCLINow()
+	adapter, store, requests, _ := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+	code, live := sourceBindingOutput(t, adapter, now)
+	if code != 0 {
+		t.Fatalf("seed code=%d stdout=%q", code, live)
+	}
+	binding, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "window-metadata.json")
+	rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
+		for _, raw := range sidecar["windows"].([]any) {
+			window := raw.(map[string]any)
+			if window["id"] == "model_gpt-test_window_3600" {
+				window["provider_identifiers"] = []any{map[string]any{"field": "metered_feature", "value": "other-model"}, map[string]any{"field": "limit_name", "value": "Test model"}}
+			}
+		}
+	})
+	before := requests.Load()
+	code, cached := sourceBindingOutput(t, adapter, now, "--cache=only")
+	if code != 0 || requests.Load() != before {
+		t.Fatalf("cache code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+	}
+	metadataWindowsAllUnknown(t, cached)
+}
+
+func TestExecuteJSONV2_ForgedGrokMissingRawProductKindRejectsWholeMetadataSidecar(t *testing.T) {
 	now := fixedCLINow()
 	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
 	binding := cache.Binding{Provider: "grok", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "grok_auth", CredentialFingerprint: "synthetic", RevisionEvidence: cache.RevisionEvidenceDistinct}
@@ -659,22 +725,43 @@ func TestExecuteJSONV2_ForgedGrokRawProductKindRejectsWholeMetadataSidecar(t *te
 		t.Fatal(err)
 	}
 	path := filepath.Join(filepath.Dir(store.SnapshotPath(binding)), "window-metadata.json")
+	validSidecar, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := &v2FixtureNativeSource{binding: binding, observation: evidence.Observation{}}
+	adapter := runtimeAdapter{grok: source, newStore: func() (*cache.Store, error) { return store, nil }}
+	assertIncomplete := func() {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code := executeWithAdapterAt(t.Context(), []string{"--provider=grok", "--profile=default", "--format=json-v2", "--cache=only"}, &stdout, &stderr, "test", now, adapter)
+		if code != 0 || source.calls != 0 || stderr.Len() != 0 {
+			t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, source.calls, stdout.String(), stderr.String())
+		}
+		metadataWindowsAllUnknown(t, stdout.String())
+	}
 	rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
 		for _, raw := range sidecar["windows"].([]any) {
 			window := raw.(map[string]any)
 			if window["id"] == "product:api" {
-				window["provider_identifier"] = "99"
+				delete(window, "provider_identifier")
 			}
 		}
 	})
-	source := &v2FixtureNativeSource{binding: binding, observation: evidence.Observation{}}
-	adapter := runtimeAdapter{grok: source, newStore: func() (*cache.Store, error) { return store, nil }}
-	var stdout, stderr bytes.Buffer
-	code := executeWithAdapterAt(t.Context(), []string{"--provider=grok", "--profile=default", "--format=json-v2", "--cache=only"}, &stdout, &stderr, "test", now, adapter)
-	if code != 0 || source.calls != 0 || stderr.Len() != 0 {
-		t.Fatalf("code=%d calls=%d stdout=%q stderr=%q", code, source.calls, stdout.String(), stderr.String())
+	assertIncomplete()
+	if err := os.WriteFile(path, validSidecar, 0o600); err != nil {
+		t.Fatal(err)
 	}
-	metadataWindowsAllUnknown(t, stdout.String())
+	rewriteWindowSidecarForCLI(t, path, func(sidecar map[string]any) {
+		for _, raw := range sidecar["windows"].([]any) {
+			window := raw.(map[string]any)
+			if window["id"] == "product:api" {
+				delete(window, "provider_identifier")
+				delete(window, "source_identifiers")
+			}
+		}
+	})
+	assertIncomplete()
 }
 
 func TestMetadataForWindowSuppressesContradictoryProvenance(t *testing.T) {
@@ -685,7 +772,10 @@ func TestMetadataForWindowSuppressesContradictoryProvenance(t *testing.T) {
 		metadata *evidence.WindowMetadata
 	}{
 		{"codex forged source", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{SourceIdentifiers: []string{"code_review_rate_limit.primary_window"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"codex identifier conflict", "codex", "model_gpt-test_window_3600", &evidence.WindowMetadata{SourceIdentifiers: []string{"additional_rate_limits[0].rate_limit.primary_window"}, ProviderIdentifier: "gpt-test", ProviderIdentifiers: []evidence.ProviderIdentifier{{Field: "metered_feature", Value: "other-model"}, {Field: "limit_name", Value: "gpt-test"}}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 		{"grok raw kind", "grok", "product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, ProviderIdentifier: "99", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"grok missing raw kind", "grok", "product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
+		{"grok missing source and raw kind", "grok", "product:api", &evidence.WindowMetadata{Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			result := metadataForWindow(test.provider, evidence.Window{ID: test.id, Metadata: test.metadata})

@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 type credentials struct {
@@ -63,7 +65,7 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 		return credentials{}, errors.New("Claude authentication file is not a bounded regular file")
 	}
 	final, err := file.Stat()
-	if err != nil || !final.Mode().IsRegular() || !os.SameFile(after, final) || final.Size() != after.Size() || !final.ModTime().Equal(after.ModTime()) {
+	if err != nil || !final.Mode().IsRegular() || !filestat.SameRevision(after, final) {
 		return credentials{}, errors.New("Claude authentication file changed while being read")
 	}
 	parsed, err := parseCredentials(body, now, "authentication file")

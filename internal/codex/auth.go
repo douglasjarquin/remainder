@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const maxAuthBytes = 1 << 20
@@ -56,7 +58,7 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 		return credentials{}, errors.New("Codex authentication file is malformed")
 	}
 	final, err := file.Stat()
-	if err != nil || !final.Mode().IsRegular() || !os.SameFile(opened, final) || final.Size() != opened.Size() || !final.ModTime().Equal(opened.ModTime()) {
+	if err != nil || !final.Mode().IsRegular() || !filestat.SameRevision(opened, final) {
 		return credentials{}, errors.New("Codex authentication file changed while being read")
 	}
 	token := raw.Tokens.AccessTokenSnake

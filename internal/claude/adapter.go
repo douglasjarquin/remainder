@@ -9,11 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"time"
 
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 var (
@@ -131,12 +131,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 }
 
 func fileBinding(path string, info os.FileInfo) cache.Binding {
-	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(path), info.Size(), info.ModTime().UnixNano(), info.Mode())
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
-	}
-	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceDistinct}
+	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: filestat.Fingerprint(path, info, ""), RevisionEvidence: cache.RevisionEvidenceDistinct}
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {

@@ -246,7 +246,7 @@ func TestStore_WindowMetadataAcceptsPinnedProviderApplicabilityRules(t *testing.
 		provider evidence.Provider
 		window   evidence.Window
 	}{
-		{"grok", metadataTestWindow("product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}})},
+		{"grok", metadataTestWindow("product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, ProviderIdentifier: "1", Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}})},
 		{"devin", metadataTestWindow("daily", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.dailyQuotaRemainingPercent", "userStatus.planStatus.dailyQuotaResetAtUnix"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityAccount}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}})},
 	} {
 		t.Run(string(test.provider), func(t *testing.T) {

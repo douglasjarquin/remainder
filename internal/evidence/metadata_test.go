@@ -23,6 +23,8 @@ func TestWindowMetadataProvenanceValidStrictProviderFamilies(t *testing.T) {
 		{"codex base on generic base window", "codex", "window_3600", provenanceMetadata([]string{"rate_limit.primary_window"}, "", WindowCategoryRestriction, unknown), true},
 		{"codex additional requires unknown applicability", "codex", "model_gpt_window_3600", provenanceMetadata([]string{"additional_rate_limits[0].rate_limit.primary_window"}, "", WindowCategoryRestriction, WindowApplicability{Kind: ApplicabilityFeature, Subject: "code_review"}), false},
 		{"grok product exact", "grok", "product:api", provenanceMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, "1", WindowCategoryRestriction, productOne), true},
+		{"grok product missing raw kind", "grok", "product:api", provenanceMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, "", WindowCategoryRestriction, productOne), false},
+		{"grok product missing source and raw kind", "grok", "product:api", provenanceMetadata(nil, "", WindowCategoryRestriction, productOne), false},
 		{"grok replaced raw kind", "grok", "product:api", provenanceMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, "99", WindowCategoryRestriction, productOne), false},
 		{"grok mismatched raw kind and subject", "grok", "product:api", provenanceMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, "2", WindowCategoryRestriction, productOne), false},
 		{"grok product applicability on unknown kind", "grok", "product:unknown_99", provenanceMetadata([]string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, "99", WindowCategoryRestriction, WindowApplicability{Kind: ApplicabilityProduct, Subject: "99"}), false},
@@ -37,6 +39,34 @@ func TestWindowMetadataProvenanceValidStrictProviderFamilies(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			if got := WindowMetadataProvenanceValid(test.provider, test.id, test.metadata); got != test.want {
+				t.Fatalf("valid=%v want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestWindowMetadataProvenanceValidCodexProviderIdentifierPrecedence(t *testing.T) {
+	unknown := WindowApplicability{Kind: ApplicabilityUnknown}
+	metadata := func(providerID string, identifiers ...ProviderIdentifier) *WindowMetadata {
+		result := provenanceMetadata([]string{"additional_rate_limits[0].rate_limit.primary_window"}, providerID, WindowCategoryRestriction, unknown)
+		result.ProviderIdentifiers = identifiers
+		return result
+	}
+	tests := []struct {
+		name     string
+		metadata *WindowMetadata
+		want     bool
+	}{
+		{"metered feature match", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}, ProviderIdentifier{Field: "limit_name", Value: "Test model"}), true},
+		{"metered feature mismatch", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "other-model"}, ProviderIdentifier{Field: "limit_name", Value: "gpt-test"}), false},
+		{"limit name fallback match", metadata("Test model", ProviderIdentifier{Field: "limit_name", Value: "Test model"}), true},
+		{"limit name fallback mismatch", metadata("gpt-test", ProviderIdentifier{Field: "limit_name", Value: "Test model"}), false},
+		{"duplicate metered feature", metadata("gpt-test", ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}, ProviderIdentifier{Field: "metered_feature", Value: "gpt-test"}), false},
+		{"invalid field", metadata("gpt-test", ProviderIdentifier{Field: "model", Value: "gpt-test"}), false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := WindowMetadataProvenanceValid("codex", "model_gpt-test_window_3600", test.metadata); got != test.want {
 				t.Fatalf("valid=%v want %v", got, test.want)
 			}
 		})

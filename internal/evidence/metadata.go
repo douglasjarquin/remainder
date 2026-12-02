@@ -60,7 +60,7 @@ func WindowMetadataProvenanceValid(provider Provider, id WindowID, metadata *Win
 					return false
 				}
 				if metadata.Applicability.Kind == ApplicabilityProduct {
-					return !unspecified && metadata.Applicability.Subject == kind
+					return !unspecified && metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier == kind && metadata.Applicability.Subject == kind
 				}
 				return metadata.Applicability.Kind == ApplicabilityUnknown
 			}
@@ -85,7 +85,35 @@ func WindowMetadataProvenanceValid(provider Provider, id WindowID, metadata *Win
 	}
 }
 
+func validCodexProviderIdentifiers(metadata *WindowMetadata) bool {
+	seen := make(map[string]bool, len(metadata.ProviderIdentifiers))
+	meteredFeature := ""
+	limitName := ""
+	for _, identifier := range metadata.ProviderIdentifiers {
+		switch identifier.Field {
+		case "metered_feature":
+			meteredFeature = identifier.Value
+		case "limit_name":
+			limitName = identifier.Value
+		default:
+			return false
+		}
+		if seen[identifier.Field] {
+			return false
+		}
+		seen[identifier.Field] = true
+	}
+	winning := meteredFeature
+	if winning == "" {
+		winning = limitName
+	}
+	return metadata.ProviderIdentifier == "" || winning == "" || metadata.ProviderIdentifier == winning
+}
+
 func validCodexMetadata(id WindowID, metadata *WindowMetadata) bool {
+	if !validCodexProviderIdentifiers(metadata) {
+		return false
+	}
 	family := ""
 	for _, source := range metadata.SourceIdentifiers {
 		current := ""
@@ -152,7 +180,7 @@ func validGrokMetadata(id WindowID, metadata *WindowMetadata) bool {
 		case ApplicabilityUnknown:
 			return true
 		case ApplicabilityProduct:
-			return !unspecified && metadata.Applicability.Subject == kind
+			return !unspecified && metadata.ProviderIdentifier != "" && metadata.ProviderIdentifier == kind && metadata.Applicability.Subject == kind
 		default:
 			return false
 		}
