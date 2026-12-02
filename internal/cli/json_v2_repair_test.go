@@ -400,3 +400,111 @@ func TestExecuteJSONV2_mixedRetryDeadlinesDoNotAttributeToInvalidSelection(t *te
 	}
 	assertRetryAttributionDiagnostics(t, stdout.String(), "codex", now.Add(30*time.Second).Format(time.RFC3339Nano))
 }
+
+func TestExecuteJSONV2_mixedCancellationDoesNotCarryCollectionRetryMetadata(t *testing.T) {
+	now := fixedCLINow()
+	ctx, cancel := context.WithCancel(t.Context())
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		cancel()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	adapter := failureRuntimeAdapter(t, server, now)
+	adapter.claude = nil
+	var stdout, stderr bytes.Buffer
+
+	code := executeWithAdapterAt(ctx, []string{"--all", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+
+	envelope := decodeV2Raw(t, stdout.String())
+	observations, _ := envelope["observations"].([]any)
+	diagnostics, _ := envelope["diagnostics"].([]any)
+	if code != 130 || len(observations) != 0 || requests.Load() != 1 {
+		t.Fatalf("code=%d requests=%d stdout=%q stderr=%q", code, requests.Load(), stdout.String(), stderr.String())
+	}
+	var cancellation map[string]any
+	for _, value := range diagnostics {
+		diagnostic, _ := value.(map[string]any)
+		if diagnostic["category"] == diagnosticCancellation && diagnostic["provider"] == "codex" && diagnostic["profile"] == "default" {
+			cancellation = diagnostic
+		}
+	}
+	if cancellation == nil || cancellation["origin"] != "cli" {
+		t.Fatalf("missing Codex CLI cancellation diagnostics=%v stdout=%q", diagnostics, stdout.String())
+	}
+	if _, hasRetryAt := cancellation["retry_at"]; hasRetryAt {
+		t.Fatalf("cancellation carried retry_at: %v stdout=%q", cancellation, stdout.String())
+	}
+	if _, hasProviderRetryAt := cancellation["provider_retry_at"]; hasProviderRetryAt {
+		t.Fatalf("cancellation carried provider_retry_at: %v stdout=%q", cancellation, stdout.String())
+	}
+}
+
+func TestExecuteJSONV2_cursorStoreTimeoutReportsRetryBeforeImmediateBackoff(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("Cursor source is unsupported")
+	}
+	now := fixedCLINow()
+	clock := func() time.Time { return now }
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		switch filepath.Base(r.URL.Path) {
+		case "GetCurrentPeriodUsage":
+			_, _ = w.Write([]byte(`{"billingCycleStart":"2026-08-15T00:00:00Z","billingCycleEnd":"2026-09-15T00:00:00Z","planUsage":{"totalPercentUsed":25,"autoPercentUsed":50,"apiPercentUsed":0},"spendLimitUsage":{"individualLimit":2000,"individualRemaining":1250,"individualUsed":750}}`))
+		case "GetPlanInfo":
+			time.Sleep(300 * time.Millisecond)
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			t.Fatalf("unexpected Cursor RPC %q", r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+	directory := t.TempDir()
+	options := cursor.Options{Endpoint: server.URL, Client: server.Client(), Timeout: time.Second, Now: clock}
+	if runtime.GOOS == "darwin" {
+		configFile := filepath.Join(directory, "cli-config.json")
+		if err := os.WriteFile(configFile, []byte(`{"authInfo":{"userId":"user-1"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		options.ConfigFile = configFile
+		options.KeychainReader = func(context.Context) (string, error) { return "synthetic-cursor-token", nil }
+	} else {
+		authFile := filepath.Join(directory, "auth.json")
+		if err := os.WriteFile(authFile, []byte(`{"accessToken":"synthetic-cursor-token"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		options.AuthFile = authFile
+	}
+	store := cache.New(filepath.Join(directory, "cache"), cache.Options{Now: clock, OperationTimeout: 100 * time.Millisecond})
+	adapter := runtimeAdapter{cursor: cursor.New(options), newStore: func() (*cache.Store, error) { return store, nil }}
+	args := []string{"--provider=cursor", "--profile=default", "--allow-keychain-prompt", "--format=json-v2"}
+	var stdout, stderr bytes.Buffer
+
+	first := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
+	firstEnvelope := decodeV2Envelope(t, stdout.String())
+	stdout.Reset()
+	stderr.Reset()
+	second := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
+	secondEnvelope := decodeV2Envelope(t, stdout.String())
+
+	wantRetryAt := now.Add(time.Second).Format(time.RFC3339Nano)
+	if first != 1 || second != 1 || requests.Load() != 2 {
+		t.Fatalf("codes=%d/%d requests=%d stdout=%q stderr=%q", first, second, requests.Load(), stdout.String(), stderr.String())
+	}
+	if len(firstEnvelope.Observations) != 0 || len(firstEnvelope.Diagnostics) != 1 {
+		t.Fatalf("first envelope=%+v", firstEnvelope)
+	}
+	firstDiagnostic := firstEnvelope.Diagnostics[0]
+	if firstDiagnostic.Category != diagnosticQuotaCollectionFailure || firstDiagnostic.Origin != "provider" || firstDiagnostic.Scope != "collection" || firstDiagnostic.FailureKind != "transient" || firstDiagnostic.RetryAt != wantRetryAt {
+		t.Fatalf("first diagnostic=%+v want retry_at=%q", firstDiagnostic, wantRetryAt)
+	}
+	if len(secondEnvelope.Observations) != 0 || len(secondEnvelope.Diagnostics) != 1 {
+		t.Fatalf("second envelope=%+v", secondEnvelope)
+	}
+	secondDiagnostic := secondEnvelope.Diagnostics[0]
+	if secondDiagnostic.Category != diagnosticQuotaCollectionFailure || secondDiagnostic.Origin != "cache" || secondDiagnostic.Scope != "refresh" || secondDiagnostic.FailureKind != "transient" || secondDiagnostic.RetryAt != wantRetryAt || secondDiagnostic.ProviderRetryAt != "" {
+		t.Fatalf("second diagnostic=%+v want retry_at=%q", secondDiagnostic, wantRetryAt)
+	}
+}

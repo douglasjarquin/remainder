@@ -194,19 +194,19 @@ func assembleMixed(results []collectionResult, requests []evidence.Request, opts
 		observation := result.Result.Observation
 		if observation.Outcome == evidence.OutcomeUnavailable {
 			failures = append(failures, failureFor(request, ErrUnavailable))
-			diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, result.Result))
+			diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, cache.Result{}))
 			continue
 		}
 		if opts.freshness == evidence.FreshOnly && observation.Freshness != evidence.FreshFresh {
 			failures = append(failures, failureFor(request, evidence.ErrStale))
-			diagnostics = append(diagnostics, diagnosticForError(request, evidence.ErrStale, result.Result))
+			diagnostics = append(diagnostics, diagnosticForError(request, evidence.ErrStale, cache.Result{}))
 			continue
 		}
 		observation = evidence.WithPace(observation, evaluatedAt)
 		selected, err := observation.ForRequest(request)
 		if err != nil {
 			failures = append(failures, failureFor(request, err))
-			diagnostics = append(diagnostics, diagnosticForError(request, err, result.Result))
+			diagnostics = append(diagnostics, diagnosticForError(request, err, cache.Result{}))
 			continue
 		}
 		observations = append(observations, selected)

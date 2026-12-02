@@ -192,7 +192,7 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 	case errors.Is(err, evidence.ErrProviderUnavailable), errors.Is(err, ErrUnavailable):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "provider", "collection", "quota is unavailable"
 	}
-	if errors.Is(err, evidence.ErrProviderUnavailable) || errors.Is(err, cache.ErrBackoff) {
+	if diagnosticCarriesRetry(err, diagnostic) {
 		if result.RetryAt != nil {
 			diagnostic.RetryAt = formatDiagnosticTime(*result.RetryAt)
 		} else if backoff, ok := errors.AsType[*cache.BackoffError](err); ok {
@@ -219,6 +219,19 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 		}
 	}
 	return diagnostic
+}
+
+func diagnosticCarriesRetry(err error, diagnostic resultDiagnostic) bool {
+	if diagnostic.Category != diagnosticQuotaCollectionFailure {
+		return false
+	}
+	if errors.Is(err, cache.ErrBackoff) {
+		return true
+	}
+	if diagnostic.Origin != "provider" || diagnostic.Scope != "collection" {
+		return false
+	}
+	return errors.Is(err, evidence.ErrProviderUnavailable) || errors.Is(err, context.DeadlineExceeded)
 }
 
 func formatDiagnosticTime(value time.Time) *string {

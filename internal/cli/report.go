@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
 	"github.com/spf13/cobra"
 )
@@ -32,12 +33,12 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 	}
 	observation := detail.observation
 	if observation.Outcome == evidence.OutcomeUnavailable {
-		diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, detail.result))
+		diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, cache.Result{}))
 		return writeV2Failure(ErrUnavailable, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
 	}
 	observation, err := selectReportObservation(observation, opts, evaluatedAt)
 	if err != nil {
-		diagnostics = append(diagnostics, diagnosticForError(request, err, detail.result))
+		diagnostics = append(diagnostics, diagnosticForError(request, err, cache.Result{}))
 		return writeV2Failure(err, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
 	}
 	diagnostics = append(diagnostics, observationFailureDiagnostics(observation)...)
