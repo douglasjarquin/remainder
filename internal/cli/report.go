@@ -18,17 +18,13 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 	request := evidence.Request{Provider: opts.provider, Profile: opts.profile, Window: opts.window, Scope: opts.scope, Account: opts.account, Freshness: opts.freshness, All: opts.all}
 	detail := observeDetailed(cmd, adapter, request, opts.cachePolicy, opts.cacheSet)
 	if opts.format == formatJSONV2 {
-		if canceled := cmd.Context().Err(); canceled != nil {
-			detail.err = canceled
-		}
+		detail.err = errorAfterCollection(detail.err, cmd.Context().Err())
 	}
 	diagnostics := diagnosticsForDetail(request, detail)
 	evaluatedAt := now()
 	if detail.err != nil {
+		diagnostics = append(diagnostics, observationFailureDiagnostics(detail.observation)...)
 		observations, outcome := canceledObservations(detail, opts, evaluatedAt)
-		if len(observations) != 0 {
-			diagnostics = append(diagnostics, observationFailureDiagnostics(observations[0])...)
-		}
 		return writeV2Failure(detail.err, cmd.OutOrStdout(), opts, observations, diagnostics, outcome)
 	}
 	observation := detail.observation
@@ -36,12 +32,12 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 		diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, cache.Result{}))
 		return writeV2Failure(ErrUnavailable, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
 	}
+	diagnostics = append(diagnostics, observationFailureDiagnostics(observation)...)
 	observation, err := selectReportObservation(observation, opts, evaluatedAt)
 	if err != nil {
 		diagnostics = append(diagnostics, diagnosticForError(request, err, cache.Result{}))
 		return writeV2Failure(err, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
 	}
-	diagnostics = append(diagnostics, observationFailureDiagnostics(observation)...)
 	if opts.format == formatJSONV2 {
 		if err := writeResultV2(cmd.OutOrStdout(), []evidence.Observation{observation}, diagnostics, observation.Outcome); err != nil {
 			return err

@@ -158,10 +158,18 @@ func observeDetailed(cmd *cobra.Command, adapter Adapter, request evidence.Reque
 }
 
 func detailAfterCollection(cmd *cobra.Command, detail observationDetail) observationDetail {
-	if canceled := cmd.Context().Err(); canceled != nil {
-		detail.err = canceled
-	}
+	detail.err = errorAfterCollection(detail.err, cmd.Context().Err())
 	return detail
+}
+
+func errorAfterCollection(err, canceled error) error {
+	if canceled == nil {
+		return err
+	}
+	if errors.Is(canceled, context.DeadlineExceeded) && errors.Is(err, cache.ErrLockTimeout) {
+		return err
+	}
+	return canceled
 }
 
 func readCachePolicy(cmd *cobra.Command) (cache.Policy, error) {

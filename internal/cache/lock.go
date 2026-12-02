@@ -13,6 +13,14 @@ type processLock struct {
 	file *os.File
 }
 
+type lockWaitDeadlineError struct {
+	err error
+}
+
+func (e lockWaitDeadlineError) Error() string { return e.err.Error() }
+
+func (e lockWaitDeadlineError) Unwrap() []error { return []error{ErrLockTimeout, e.err} }
+
 func acquireLock(ctx context.Context, path string, wait time.Duration) (*processLock, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -38,6 +46,9 @@ func acquireLock(ctx context.Context, path string, wait time.Duration) (*process
 		case <-ctx.Done():
 			timer.Stop()
 			file.Close()
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return nil, lockWaitDeadlineError{err: ctx.Err()}
+			}
 			return nil, ctx.Err()
 		case <-deadline.C:
 			timer.Stop()

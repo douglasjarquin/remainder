@@ -139,7 +139,7 @@ func (s *Store) putLocked(binding Binding, observation evidence.Observation, exi
 		return "", fmt.Errorf("create cache generation: %w", err)
 	}
 	generation := hex.EncodeToString(random)
-	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding), Generation: generation, Observation: &observation}
+	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding), Generation: generation, Observation: &observation, SupplementalFailures: supplementalFailureMetadata(observation.Failures)}
 	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
 		return "", err
 	}
@@ -233,8 +233,52 @@ func staleResult(value record) Result {
 	return result
 }
 
+func supplementalFailureMetadata(failures []evidence.Failure) []supplementalFailure {
+	if len(failures) == 0 {
+		return nil
+	}
+	metadata := make([]supplementalFailure, 0, len(failures))
+	for index, failure := range failures {
+		if failure.Cause == nil {
+			continue
+		}
+		kind, providerRetryAt := Classify(failure.Cause)
+		if kind == FailureNone {
+			continue
+		}
+		item := supplementalFailure{Index: index, Scope: failure.Scope, Kind: kind}
+		if fetch, ok := errors.AsType[*FetchError](failure.Cause); ok && fetch.Detail == FailureDetailRateLimited {
+			item.Detail = fetch.Detail
+		}
+		if !providerRetryAt.IsZero() {
+			value := providerRetryAt
+			item.ProviderRetryAt = &value
+		}
+		metadata = append(metadata, item)
+	}
+	return metadata
+}
+
+func restoreSupplementalFailures(observation *evidence.Observation, metadata []supplementalFailure) {
+	if len(metadata) == 0 {
+		return
+	}
+	observation.Failures = append([]evidence.Failure(nil), observation.Failures...)
+	for _, item := range metadata {
+		if item.Index < 0 || item.Index >= len(observation.Failures) || observation.Failures[item.Index].Scope != item.Scope {
+			continue
+		}
+		var retryAt time.Time
+		if item.ProviderRetryAt != nil {
+			retryAt = *item.ProviderRetryAt
+		}
+		observation.Failures[item.Index].Cause = &FetchError{Kind: item.Kind, Detail: item.Detail, RetryAt: retryAt, Err: errors.New("cached supplemental failure")}
+	}
+}
+
 func cachedResult(value record, stale bool) Result {
 	observation := *value.Observation
+	restoreSupplementalFailures(&observation, value.SupplementalFailures)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}

@@ -86,10 +86,28 @@ func readRecord(path, wantBinding string) loadedRecord {
 	validRevocation := !value.Revoked || value.LastFailure != FailureNone
 	validAttempt := value.LastFailure == FailureNone && value.LastAttemptAt == nil && value.RetryAt == nil && !value.Revoked || value.LastFailure != FailureNone && value.LastAttemptAt != nil
 	validRetry := value.RetryAt == nil || value.LastFailure == FailureTransient
-	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry {
+	validSupplemental := validSupplementalFailures(value)
+	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry || !validSupplemental {
 		return loadedRecord{state: recordCorrupt}
 	}
 	return loadedRecord{state: recordSupported, record: value}
+}
+
+func validSupplementalFailures(value record) bool {
+	if len(value.SupplementalFailures) == 0 {
+		return true
+	}
+	if value.Observation == nil {
+		return false
+	}
+	for _, item := range value.SupplementalFailures {
+		validKind := item.Kind == FailureTransient || item.Kind == FailurePermanent || item.Kind == FailureRevoked || item.Kind == FailureAccountMismatch
+		validDetail := item.Detail == "" || item.Detail == FailureDetailRateLimited
+		if item.Index < 0 || item.Index >= len(value.Observation.Failures) || value.Observation.Failures[item.Index].Scope != item.Scope || !validKind || !validDetail {
+			return false
+		}
+	}
+	return true
 }
 
 func writeRecord(path string, value record) error {

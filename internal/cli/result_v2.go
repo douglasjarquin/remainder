@@ -114,6 +114,9 @@ func diagnosticsForDetail(request evidence.Request, detail observationDetail) []
 	diagnostics := []resultDiagnostic{}
 	if detail.err != nil {
 		diagnostics = append(diagnostics, diagnosticForError(request, detail.err, detail.result))
+		if errors.Is(detail.err, context.Canceled) && detail.result.CollectionError != nil && !errors.Is(detail.result.CollectionError, context.Canceled) {
+			diagnostics = append(diagnostics, diagnosticForError(request, detail.result.CollectionError, detail.result))
+		}
 	} else if detail.result.CollectionError != nil {
 		diagnostics = append(diagnostics, diagnosticForError(request, detail.result.CollectionError, detail.result))
 	}
