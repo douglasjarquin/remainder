@@ -113,7 +113,7 @@ func TestExecuteJSONV2_partialControlEvidenceKeepsUnrelatedWindows(t *testing.T)
 
 func TestCodexControlledSource_creditControlsAndV1Compatibility(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"allowed":true,"limit_reached":false,"primary_window":{"used_percent":40,"limit_window_seconds":18000},"secondary_window":null},"credits":{"has_credits":true,"unlimited":false,"balance":"7"},"spend_control":{"reached":false},"rate_limit_reached_type":{"type":"rate_limit_reached"}}`)
+		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":40,"limit_window_seconds":18000},"secondary_window":null},"credits":{"has_credits":true,"unlimited":false,"balance":"7"},"spend_control":{"reached":false},"rate_limit_reached_type":{"type":"rate_limit_reached"}}`)
 	}))
 	defer server.Close()
 	adapter := codex.New(codex.Options{AuthFile: writeCLIAuth(t), Endpoints: []string{server.URL}, Client: server.Client(), Timeout: time.Second})
@@ -135,7 +135,7 @@ func TestCodexControlledSource_creditControlsAndV1Compatibility(t *testing.T) {
 	if code != 0 || jsonV2Err.Len() != 0 {
 		t.Fatalf("json v2 result: code=%d stdout=%q stderr=%q", code, jsonV2.String(), jsonV2Err.String())
 	}
-	for _, want := range []string{`"credits_has_credits":"true"`, `"credits_unlimited":"false"`, `"spend_control_reached":"false"`, `"rate_limit_allowed":"true"`, `"rate_limit_limit_reached":"false"`, `"rate_limit_reached_type":"rate_limit_reached"`} {
+	for _, want := range []string{`"credits_has_credits":"true"`, `"credits_unlimited":"false"`, `"spend_control_reached":"false"`, `"rate_limit_allowed":"false"`, `"rate_limit_limit_reached":"true"`, `"rate_limit_reached_type":"rate_limit_reached"`} {
 		if !strings.Contains(jsonV2.String(), want) {
 			t.Fatalf("json v2 missing %s: %s", want, jsonV2.String())
 		}
@@ -274,6 +274,95 @@ func TestExecuteJSONV2_cacheOnlyDropsSemanticallyConflictingControlSidecar(t *te
 	if code := executeWithAdapterAt(t.Context(), args, &liveOut, &liveErr, "test", now, adapter); code != 0 || liveErr.Len() != 0 {
 		t.Fatalf("live code=%d stdout=%q stderr=%q", code, liveOut.String(), liveErr.String())
 	}
+	mutateAvailabilityControlSidecar(t, authFile, func(sidecar map[string]any) {
+		controls, ok := sidecar["availability_controls"].(map[string]any)
+		if !ok {
+			t.Fatalf("sidecar controls missing: %v", sidecar)
+		}
+		controls["rate_limit_allowed"] = "true"
+		controls["rate_limit_limit_reached"] = "true"
+	})
+
+	var cacheOut, cacheErr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), append(append([]string(nil), args...), "--cache=only"), &cacheOut, &cacheErr, "test", now, adapter)
+	if code != 0 || cacheErr.Len() != 0 {
+		t.Fatalf("cache code=%d stdout=%q stderr=%q", code, cacheOut.String(), cacheErr.String())
+	}
+	output := cacheOut.String()
+	if !strings.Contains(output, `"rate_limit_allowed":"unknown"`) || !strings.Contains(output, `"rate_limit_limit_reached":"unknown"`) || strings.Contains(output, `"rate_limit.allowed"`) || strings.Contains(output, `"rate_limit.primary_window"`) {
+		t.Fatalf("conflicting sidecar was not discarded as a whole: %s", output)
+	}
+}
+
+func TestCodexControlledSource_reachedTypeConsistencyAcrossRefreshAndCacheOnly(t *testing.T) {
+	tests := []struct {
+		name        string
+		rateFields  string
+		credits     string
+		wantCode    int
+		wantAllowed evidence.ControlState
+		wantLimit   evidence.ControlState
+		wantType    bool
+	}{
+		{name: "false limit contradicts reached type", rateFields: `"allowed":false,"limit_reached":false`, credits: `,"credits":{"has_credits":true,"unlimited":true}`, wantCode: 3, wantAllowed: evidence.ControlFalse, wantLimit: evidence.ControlUnknown},
+		{name: "allowed true contradicts reached type", rateFields: `"allowed":true`, wantCode: 3, wantAllowed: evidence.ControlUnknown, wantLimit: evidence.ControlUnknown},
+		{name: "missing limit permits reached type", rateFields: `"allowed":false`, credits: `,"credits":{"has_credits":true,"unlimited":true}`, wantCode: 0, wantAllowed: evidence.ControlFalse, wantLimit: evidence.ControlUnknown, wantType: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			now := fixedCLINow()
+			body := `{"account_id":"acct-test","rate_limit":{` + test.rateFields + `,"primary_window":{"used_percent":40,"limit_window_seconds":18000},"secondary_window":null}` + test.credits + `,"rate_limit_reached_type":{"type":"rate_limit_reached"}}`
+			adapter, _, requests, _ := sourceBindingCodexAdapterWithResponse(t, now, "synthetic-secret", body)
+
+			run := func(extra ...string) (int, string, string) {
+				args := append([]string{"--provider=codex", "--profile=default", "--format=json-v2"}, extra...)
+				var stdout, stderr bytes.Buffer
+				code := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
+				return code, stdout.String(), stderr.String()
+			}
+			liveCode, liveOutput, liveStderr := run()
+			cacheCode, cacheOutput, cacheStderr := run("--cache=only")
+			wantStderr := ""
+			if test.wantCode == 3 {
+				wantStderr = "remainder: partial evidence\n"
+			}
+			if liveStderr != wantStderr || cacheStderr != wantStderr {
+				t.Fatalf("live stderr=%q cache stderr=%q want %q", liveStderr, cacheStderr, wantStderr)
+			}
+			if liveCode != test.wantCode || cacheCode != test.wantCode || requests.Load() != 1 {
+				t.Fatalf("live=%d cache=%d want=%d requests=%d\nlive: %s\ncache: %s", liveCode, cacheCode, test.wantCode, requests.Load(), liveOutput, cacheOutput)
+			}
+			liveEnvelope := decodeV2Raw(t, liveOutput)
+			cacheEnvelope := decodeV2Raw(t, cacheOutput)
+			if liveEnvelope["outcome"] != cacheEnvelope["outcome"] || !reflect.DeepEqual(liveEnvelope["diagnostics"], cacheEnvelope["diagnostics"]) || !reflect.DeepEqual(liveEnvelope["observation_metadata"], cacheEnvelope["observation_metadata"]) {
+				t.Fatalf("refresh/cache mismatch\nlive: %s\ncache: %s", liveOutput, cacheOutput)
+			}
+			metadata := cacheEnvelope["observation_metadata"].([]any)[0].(map[string]any)
+			controls := metadata["availability_controls"].(map[string]any)
+			_, hasType := controls["rate_limit_reached_type"]
+			if controls["rate_limit_allowed"] != string(test.wantAllowed) || controls["rate_limit_limit_reached"] != string(test.wantLimit) || hasType != test.wantType {
+				t.Fatalf("cached controls=%v", controls)
+			}
+			windows := metadata["windows"].(map[string]any)
+			primary, ok := windows["five_hour"].(map[string]any)
+			if !ok || !reflect.DeepEqual(primary["source_identifiers"], []any{"rate_limit.primary_window"}) {
+				t.Fatalf("primary window metadata=%v windows=%v", primary, windows)
+			}
+			if test.credits != "" && controls["credits_unlimited"] != "true" {
+				t.Fatalf("independent unlimited control dropped: %v", controls)
+			}
+			if test.wantCode == 3 {
+				diagnostics := cacheEnvelope["diagnostics"].([]any)
+				if len(diagnostics) != 1 || diagnostics[0].(map[string]any)["scope"] != "codex_credit_controls" {
+					t.Fatalf("diagnostics=%v", diagnostics)
+				}
+			}
+		})
+	}
+}
+
+func mutateAvailabilityControlSidecar(t *testing.T, authFile string, mutate func(map[string]any)) {
+	t.Helper()
 	cacheRoot := filepath.Join(filepath.Dir(authFile), "cache")
 	var sidecarPath string
 	if err := filepath.WalkDir(cacheRoot, func(path string, entry os.DirEntry, err error) error {
@@ -292,12 +381,7 @@ func TestExecuteJSONV2_cacheOnlyDropsSemanticallyConflictingControlSidecar(t *te
 	if err := json.Unmarshal(data, &sidecar); err != nil {
 		t.Fatal(err)
 	}
-	controls, ok := sidecar["availability_controls"].(map[string]any)
-	if !ok {
-		t.Fatalf("sidecar controls missing: %v", sidecar)
-	}
-	controls["rate_limit_allowed"] = "true"
-	controls["rate_limit_limit_reached"] = "true"
+	mutate(sidecar)
 	data, err = json.Marshal(sidecar)
 	if err != nil {
 		t.Fatal(err)
@@ -305,14 +389,39 @@ func TestExecuteJSONV2_cacheOnlyDropsSemanticallyConflictingControlSidecar(t *te
 	if err := os.WriteFile(sidecarPath, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+}
 
-	var cacheOut, cacheErr bytes.Buffer
-	code := executeWithAdapterAt(t.Context(), append(append([]string(nil), args...), "--cache=only"), &cacheOut, &cacheErr, "test", now, adapter)
-	if code != 0 || cacheErr.Len() != 0 {
-		t.Fatalf("cache code=%d stdout=%q stderr=%q", code, cacheOut.String(), cacheErr.String())
-	}
-	output := cacheOut.String()
-	if !strings.Contains(output, `"rate_limit_allowed":"unknown"`) || !strings.Contains(output, `"rate_limit_limit_reached":"unknown"`) || strings.Contains(output, `"rate_limit.allowed"`) || strings.Contains(output, `"rate_limit.primary_window"`) {
-		t.Fatalf("conflicting sidecar was not discarded as a whole: %s", output)
+func TestExecuteJSONV2_cacheOnlyDropsUnlimitedControlSnapshotMismatchAsWhole(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		credits string
+		mutated string
+	}{
+		{name: "true against finite credits", credits: `{"has_credits":true,"unlimited":false,"balance":"7"}`, mutated: "true"},
+		{name: "false against unlimited credits", credits: `{"has_credits":true,"unlimited":true}`, mutated: "false"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := fixedCLINow()
+			body := `{"account_id":"acct-test","rate_limit":{"allowed":false,"limit_reached":false,"primary_window":{"used_percent":40,"limit_window_seconds":18000},"secondary_window":null},"credits":` + test.credits + `}`
+			adapter, _, _, authFile := sourceBindingCodexAdapterWithResponse(t, now, "synthetic-secret", body)
+			args := []string{"--provider=codex", "--profile=default", "--format=json-v2"}
+			var liveOut, liveErr bytes.Buffer
+			if code := executeWithAdapterAt(t.Context(), args, &liveOut, &liveErr, "test", now, adapter); code != 0 || liveErr.Len() != 0 {
+				t.Fatalf("live code=%d stdout=%q stderr=%q", code, liveOut.String(), liveErr.String())
+			}
+			mutateAvailabilityControlSidecar(t, authFile, func(sidecar map[string]any) {
+				sidecar["availability_controls"].(map[string]any)["credits_unlimited"] = test.mutated
+			})
+
+			var cacheOut, cacheErr bytes.Buffer
+			code := executeWithAdapterAt(t.Context(), append(append([]string(nil), args...), "--cache=only"), &cacheOut, &cacheErr, "test", now, adapter)
+			if code != 0 || cacheErr.Len() != 0 {
+				t.Fatalf("cache code=%d stdout=%q stderr=%q", code, cacheOut.String(), cacheErr.String())
+			}
+			output := cacheOut.String()
+			if !strings.Contains(output, `"credits_unlimited":"unknown"`) || !strings.Contains(output, `"rate_limit_allowed":"unknown"`) || strings.Contains(output, `"rate_limit.primary_window"`) || strings.Contains(output, `"source_identifiers":["credits"]`) {
+				t.Fatalf("mismatched sidecar was not discarded as a whole: %s", output)
+			}
+		})
 	}
 }

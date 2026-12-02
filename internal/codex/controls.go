@@ -13,20 +13,23 @@ import (
 )
 
 type controlFacts struct {
-	controls             *evidence.AvailabilityControls
-	balance              *sourceNumber
-	creditMalformed      bool
-	rateMalformed        bool
-	rateConflict         bool
-	reachedTypeMalformed bool
+	controls              *evidence.AvailabilityControls
+	balance               *sourceNumber
+	rateAllowedInput      evidence.ControlState
+	rateLimitReachedInput evidence.ControlState
+	creditMalformed       bool
+	rateMalformed         bool
+	rateConflict          bool
+	reachedTypeMalformed  bool
 }
 
 func extractControlFacts(raw usageResponse) controlFacts {
-	result := controlFacts{controls: evidence.UnknownAvailabilityControls()}
+	result := controlFacts{controls: evidence.UnknownAvailabilityControls(), rateAllowedInput: evidence.ControlUnknown, rateLimitReachedInput: evidence.ControlUnknown}
 	extractCredits(raw.Credits, &result)
 	extractSpendControl(raw.SpendControl, &result)
 	extractRateControls(raw.RateLimit, &result)
 	extractRateReachedType(raw.RateLimitReachedType, &result)
+	reconcileRateLimitReachedType(&result)
 	return result
 }
 
@@ -146,6 +149,8 @@ func extractRateControls(limit *rateLimit, result *controlFacts) {
 	}
 	allowed, malformedAllowed := strictRawBool(limit.Allowed)
 	reached, malformedReached := strictRawBool(limit.LimitReached)
+	result.rateAllowedInput = allowed
+	result.rateLimitReachedInput = reached
 	result.controls.RateLimitAllowed = allowed
 	result.controls.RateLimitLimitReached = reached
 	if malformedAllowed || malformedReached {
@@ -187,6 +192,26 @@ func extractRateReachedType(raw jsontext.Value, result *controlFacts) {
 	case "rate_limit_reached", "workspace_owner_credits_depleted", "workspace_member_credits_depleted", "workspace_owner_usage_limit_reached", "workspace_member_usage_limit_reached":
 		result.controls.RateLimitReachedType = value
 		result.controls.RateLimitReachedTypeSet = true
+	}
+}
+
+func reconcileRateLimitReachedType(result *controlFacts) {
+	if !result.controls.RateLimitReachedTypeSet {
+		return
+	}
+	conflict := false
+	if result.rateLimitReachedInput == evidence.ControlFalse {
+		result.controls.RateLimitLimitReached = evidence.ControlUnknown
+		conflict = true
+	}
+	if result.rateAllowedInput == evidence.ControlTrue {
+		result.controls.RateLimitAllowed = evidence.ControlUnknown
+		conflict = true
+	}
+	if conflict {
+		result.controls.RateLimitReachedType = ""
+		result.controls.RateLimitReachedTypeSet = false
+		result.rateConflict = true
 	}
 }
 

@@ -182,10 +182,10 @@ func TestNormalizeCreditControlMalformedAndContradictoryEvidenceIsPartial(t *tes
 
 func TestNormalizeRateLimitControls(t *testing.T) {
 	t.Run("source proven type", func(t *testing.T) {
-		observation := controlObservation(t, `"rate_limit_reached_type":{"type":"workspace_owner_credits_depleted"}`)
+		observation := normalizeControlFixture(t, `{"account_id":"acct-test","rate_limit":{"allowed":false,"limit_reached":true,"primary_window":{"used_percent":20,"limit_window_seconds":604800},"secondary_window":null},"rate_limit_reached_type":{"type":"workspace_owner_credits_depleted"}}`)
 		controls := requireControl(t, observation)
-		if !controls.RateLimitReachedTypeSet || controls.RateLimitReachedType != "workspace_owner_credits_depleted" {
-			t.Fatalf("reached type = %+v", controls)
+		if observation.Outcome != evidence.OutcomeComplete || !controls.RateLimitReachedTypeSet || controls.RateLimitReachedType != "workspace_owner_credits_depleted" {
+			t.Fatalf("reached type outcome/controls = %s %+v", observation.Outcome, controls)
 		}
 	})
 
@@ -205,6 +205,49 @@ func TestNormalizeRateLimitControls(t *testing.T) {
 		controls := requireControl(t, observation)
 		if observation.Outcome != evidence.OutcomePartial || controls.RateLimitAllowed != evidence.ControlUnknown || controls.RateLimitLimitReached != evidence.ControlFalse {
 			t.Fatalf("malformed outcome/controls = %s %+v", observation.Outcome, controls)
+		}
+	})
+}
+
+func TestNormalizeRateLimitReachedTypeConsistency(t *testing.T) {
+	rateFixture := func(rateFields, extra string) string {
+		return `{"account_id":"acct-test","rate_limit":{` + rateFields + `,"primary_window":{"used_percent":40,"limit_window_seconds":18000},"secondary_window":null}` + extra + `}`
+	}
+	reachedType := `,"rate_limit_reached_type":{"type":"rate_limit_reached"}`
+
+	t.Run("false limit contradicts reached type", func(t *testing.T) {
+		observation := normalizeControlFixture(t, rateFixture(`"allowed":false,"limit_reached":false`, reachedType+`,"credits":{"has_credits":true,"unlimited":true}`))
+		controls := requireControl(t, observation)
+		if observation.Outcome != evidence.OutcomePartial || len(observation.Failures) != 1 || observation.Failures[0].Scope != "codex_credit_controls" {
+			t.Fatalf("outcome/failures = %s %+v", observation.Outcome, observation.Failures)
+		}
+		if controls.RateLimitReachedTypeSet || controls.RateLimitLimitReached != evidence.ControlUnknown || controls.RateLimitAllowed != evidence.ControlFalse {
+			t.Fatalf("contradictory controls = %+v", controls)
+		}
+		if controls.CreditsUnlimited != evidence.ControlTrue || findControlWindow(t, observation, "credits").Limits[0].Value.State != evidence.ValueUnlimited {
+			t.Fatalf("independent unlimited credit evidence = %+v %+v", controls, findControlWindow(t, observation, "credits").Limits[0].Value)
+		}
+		if len(findControlWindow(t, observation, "five_hour").Metadata.SourceIdentifiers) != 1 {
+			t.Fatalf("independent primary window metadata = %+v", findControlWindow(t, observation, "five_hour").Metadata)
+		}
+	})
+
+	t.Run("allowed true contradicts reached type", func(t *testing.T) {
+		observation := normalizeControlFixture(t, rateFixture(`"allowed":true`, reachedType))
+		controls := requireControl(t, observation)
+		if observation.Outcome != evidence.OutcomePartial || controls.RateLimitReachedTypeSet || controls.RateLimitAllowed != evidence.ControlUnknown || controls.RateLimitLimitReached != evidence.ControlUnknown {
+			t.Fatalf("contradictory outcome/controls = %s %+v", observation.Outcome, controls)
+		}
+	})
+
+	t.Run("missing limit permits reached type", func(t *testing.T) {
+		observation := normalizeControlFixture(t, rateFixture(`"allowed":false`, reachedType+`,"credits":{"has_credits":true,"unlimited":true}`))
+		controls := requireControl(t, observation)
+		if observation.Outcome != evidence.OutcomeComplete || !controls.RateLimitReachedTypeSet || controls.RateLimitReachedType != "rate_limit_reached" || controls.RateLimitLimitReached != evidence.ControlUnknown {
+			t.Fatalf("consistent outcome/controls = %s %+v", observation.Outcome, controls)
+		}
+		if controls.CreditsUnlimited != evidence.ControlTrue || findControlWindow(t, observation, "credits").Limits[0].Value.State != evidence.ValueUnlimited {
+			t.Fatalf("independent unlimited credit evidence = %+v %+v", controls, findControlWindow(t, observation, "credits").Limits[0].Value)
 		}
 	})
 }

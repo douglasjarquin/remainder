@@ -112,6 +112,8 @@ Its proven source facts are `credits_has_credits`, `credits_unlimited`, `spend_c
 Each boolean fact is exactly `true`, `false`, or `unknown`; absent, null, malformed, or contradictory evidence is never coerced to true.
 `credits_has_credits=false` does not contradict a positive balance or `credits_unlimited=true`: those fields are independent source facts in the pinned model, so Remainder preserves all of them.
 Only the canonical `rate_limit` object proves `rate_limit_allowed` and `rate_limit_limit_reached`; compatibility aliases can still provide v1 rate windows but do not acquire canonical control provenance.
+A recognized `rate_limit_reached_type` is preserved when `rate_limit_limit_reached` is true or unknown and `rate_limit_allowed` is not true.
+A recognized reached type combined with `rate_limit_limit_reached=false` or `rate_limit_allowed=true` is contradictory: the type is omitted, each conflicting boolean fact becomes unknown, and the scoped control diagnostic is partial while independent windows and credit facts remain available.
 The group carries explicit unknown applicability, and `source_identifiers` lists only the exact upstream wire paths for facts that are actually proven in that observation; old or missing evidence has no synthesized provenance.
 A positive finite balance by itself does not set any control, enable extra usage, or grant spending permission.
 `extra_usage_enabled` and `spend_cap_status` are always explicit `unknown` in this slice because the pinned evidence does not establish those product semantics.
@@ -120,6 +122,7 @@ The strict v1 observation carries only the credit balance/unlimited value in nat
 A v1 credits window is emitted only when non-null `balance` or `unlimited` evidence (including malformed evidence requiring an unknown value) is present; an empty object or `has_credits` alone does not select a credits window.
 Exact decimal inspection rejects negative nonzero balances and nonzero values too small for finite float64 representation instead of rounding them to zero; genuine zero forms remain zero.
 Cache-only restoration rejects a metadata sidecar as a whole when persisted controls contradict each other or the bound snapshot, so window metadata cannot survive a forged control state.
+For that cross-check, persisted `credits_unlimited=true` requires an unlimited bound credits window, and persisted `credits_unlimited=false` is incompatible with an unlimited bound credits window.
 The synthetic matrix in `fixtures/codex-credit-control-examples.json` covers positive balance with unknown controls, reached control with balance remaining, unlimited, zero, missing credit evidence, unknown applicability, `has_credits=false` compatibility, empty/control-only credit sections, and decimal-boundary rejection.
 
 Grok metadata preserves the consumer RPC wire paths for the shared percentage, product entries, and prepaid balance.

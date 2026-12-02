@@ -411,6 +411,73 @@ func TestStore_AvailabilityControlsRejectSemanticAndSnapshotConflictsAsWhole(t *
 	}
 }
 
+func TestStore_AvailabilityControlsRejectUnlimitedSnapshotFalseMismatchAsWhole(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	binding := testBinding()
+	observation := metadataControlObservation(now)
+	observation.Controls.CreditsUnlimited = evidence.ControlFalse
+	observation.Windows = append(observation.Windows, evidence.Window{ID: "credits", Scope: evidence.ScopeAccount, Unit: "credits", Limits: []evidence.Limit{{ID: "credits_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnlimited}}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"credits"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}})
+	if _, err := store.Put(t.Context(), binding, observation); err != nil {
+		t.Fatal(err)
+	}
+	result := resolveMetadataHit(t, store, binding)
+	if result.Observation.Controls != nil {
+		t.Fatalf("false unlimited control restored against unlimited snapshot: %+v", result.Observation.Controls)
+	}
+	for index, window := range result.Observation.Windows {
+		if window.Metadata != nil {
+			t.Fatalf("window %d restored metadata from mismatched sidecar: %+v", index, window.Metadata)
+		}
+	}
+}
+
+func TestStore_AvailabilityControlsReachedTypeConsistency(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		allowed     evidence.ControlState
+		limit       evidence.ControlState
+		wantRestore bool
+	}{
+		{name: "reached type with false limit is rejected", allowed: evidence.ControlFalse, limit: evidence.ControlFalse},
+		{name: "reached type with allowed true is rejected", allowed: evidence.ControlTrue, limit: evidence.ControlUnknown},
+		{name: "reached type with unknown limit is restored", allowed: evidence.ControlFalse, limit: evidence.ControlUnknown, wantRestore: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := testBinding()
+			if _, err := store.Put(t.Context(), binding, metadataControlObservation(now)); err != nil {
+				t.Fatal(err)
+			}
+			rewriteWindowMetadataSidecar(t, metadataSidecarPath(store, binding), func(sidecar map[string]any) {
+				controls := sidecar["availability_controls"].(map[string]any)
+				controls["rate_limit_allowed"] = string(test.allowed)
+				controls["rate_limit_limit_reached"] = string(test.limit)
+			})
+			result := resolveMetadataHit(t, store, binding)
+			if !test.wantRestore {
+				if result.Observation.Controls != nil {
+					t.Fatalf("contradictory controls restored: %+v", result.Observation.Controls)
+				}
+				for index, window := range result.Observation.Windows {
+					if window.Metadata != nil {
+						t.Fatalf("window %d restored metadata from contradictory sidecar: %+v", index, window.Metadata)
+					}
+				}
+				return
+			}
+			controls := result.Observation.Controls
+			if controls == nil || !controls.RateLimitReachedTypeSet || controls.RateLimitReachedType != "workspace_owner_credits_depleted" || controls.RateLimitLimitReached != evidence.ControlUnknown {
+				t.Fatalf("consistent controls not restored: %+v", controls)
+			}
+			if result.Observation.Windows[0].Metadata == nil || len(result.Observation.Windows[0].Metadata.SourceIdentifiers) != 1 {
+				t.Fatalf("independent window metadata dropped: %+v", result.Observation.Windows[0].Metadata)
+			}
+		})
+	}
+}
+
 func TestStore_OldObservationHasNoPersistedControls(t *testing.T) {
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})

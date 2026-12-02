@@ -230,10 +230,14 @@ func validStoredAvailabilityControls(observation *evidence.Observation, stored *
 	if stored.RateLimitAllowed == evidence.ControlTrue && stored.RateLimitLimitReached == evidence.ControlTrue {
 		return false
 	}
-	if stored.RateLimitReachedType != "" && stored.RateLimitLimitReached != evidence.ControlTrue {
+	if stored.RateLimitReachedType != "" && (stored.RateLimitLimitReached == evidence.ControlFalse || stored.RateLimitAllowed == evidence.ControlTrue) {
 		return false
 	}
-	if stored.CreditsUnlimited == evidence.ControlTrue && !snapshotHasUnlimitedCredits(observation) {
+	unlimitedSnapshot := snapshotHasUnlimitedCredits(observation)
+	if stored.CreditsUnlimited == evidence.ControlTrue && !unlimitedSnapshot {
+		return false
+	}
+	if stored.CreditsUnlimited == evidence.ControlFalse && unlimitedSnapshot {
 		return false
 	}
 	return true
