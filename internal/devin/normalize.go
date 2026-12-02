@@ -169,8 +169,10 @@ func acuWindow(status *planStatus) (evidence.Window, bool, bool, error) {
 	switch {
 	case status.AcuLimit == nil:
 		partial = true
-	case *status.AcuLimit < 0:
+	case isUnlimitedSentinel(*status.AcuLimit):
 		remaining = evidence.Value{State: evidence.ValueUnlimited}
+	case *status.AcuLimit < 0:
+		partial = true
 	case status.AcuConsumed == nil || *status.AcuConsumed < 0 || *status.AcuConsumed > *status.AcuLimit:
 		partial = true
 	default:
@@ -206,7 +208,7 @@ func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.W
 	usedValue := evidence.Value{State: evidence.ValueUnknown}
 	switch {
 	case used == nil:
-		if available != nil && *available < 0 {
+		if available != nil && isUnlimitedSentinel(*available) {
 			usedValue = evidence.Value{State: evidence.ValueNotApplicable}
 		} else {
 			partial = true
@@ -225,8 +227,10 @@ func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.W
 	switch {
 	case available == nil:
 		partial = true
-	case *available < 0:
+	case isUnlimitedSentinel(*available):
 		remaining = evidence.Value{State: evidence.ValueUnlimited}
+	case *available < 0:
+		partial = true
 	default:
 		value, err := numericValue(float64(*available), false)
 		if err != nil {
@@ -237,9 +241,12 @@ func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.W
 	limits = append(limits, evidence.Limit{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: remaining})
 	if monthly != nil {
 		limit := evidence.Value{State: evidence.ValueUnknown}
-		if *monthly < 0 {
+		switch {
+		case isUnlimitedSentinel(*monthly):
 			limit = evidence.Value{State: evidence.ValueUnlimited}
-		} else {
+		case *monthly < 0:
+			partial = true
+		default:
 			value, err := numericValue(float64(*monthly), false)
 			if err != nil {
 				return evidence.Window{}, false, false, fmt.Errorf("Devin %s limit is invalid", id)
@@ -249,6 +256,13 @@ func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.W
 		limits = append(limits, evidence.Limit{ID: id + "_limit", Field: evidence.Field("limit"), Value: limit})
 	}
 	return evidence.Window{ID: evidence.WindowID(id), Scope: evidence.ScopeAccount, Unit: "credits", Limits: limits}, true, partial, nil
+}
+
+// isUnlimitedSentinel reports whether a Devin allowance carries the source's
+// unlimited sentinel. Only -1 means unlimited; any other negative allowance is
+// unsupported evidence and stays unknown.
+func isUnlimitedSentinel(value sourceNumber) bool {
+	return value == -1
 }
 
 func numericValue(value float64, bound bool) (evidence.Value, error) {

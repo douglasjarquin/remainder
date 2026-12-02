@@ -31,21 +31,28 @@ The usual freshness, cache, scope, account, and pace rules apply to the same nor
 
 ACU usage, when the plan reports `acuConsumed` or `acuLimit`, uses window ID `acu` with unit `acu`, `used` and `remaining` limits, and the `planEnd`/`planStart` cycle as reset and duration.
 Prompt, flow, and flex credit balances, when reported, use window IDs `prompt_credits`, `flow_credits`, and `flex_credits` with unit `credits`.
-The source's negative sentinel (`-1`) is interpreted as unlimited for `remaining` and `limit` fields, and makes an absent `used` value `not_applicable` rather than unknown.
+The source's unlimited sentinel is exactly `-1`, accepted in any equivalent numeric spelling such as `-1.0`, `"-1"`, or `-1e0`.
+It is interpreted as unlimited for the ACU `acuLimit`, the prompt, flow, and flex `available*Credits` balances, and the monthly prompt and flow credit limits.
+An absent `used` value is `not_applicable` only when that window's remaining balance carries the recognized `-1` sentinel.
+Any other negative allowance, remaining, or limit value, such as `-2` or `-0.5`, is unsupported source evidence: the affected field is unknown, never zero or unlimited, and the observation is partial with exit 3.
+An unsupported negative never makes an absent `used` value `not_applicable`, and selecting the affected field as a scalar is undefined.
+Unrelated daily, weekly, ACU, and credit evidence in the same response is preserved.
 A negative `used` value is unknown, and a bounded allowance with an unreported used value marks the observation partial.
+The cache binding's response boundary is `user_status_v2`, so cached observations normalized under the earlier any-negative-is-unlimited interpretation are never served after upgrade; those older files are left in place, not deleted.
 No credit pool is combined with the percentage quota windows.
 
 ## Scenarios
 
 | ID | Description | Driver | Evidence |
 | --- | --- | --- | --- |
-| devin-collection | Verified identity, daily and weekly quota windows, ACU and credit windows, unlimited sentinels, zero, unknown, and partial normalization through bounded Connect JSON HTTP. | automated `internal/devin/adapter_test.go` | `go test -race -shuffle=on -count=1 ./internal/devin` |
+| devin-collection | Verified identity, daily and weekly quota windows, ACU and credit windows, the recognized `-1` unlimited sentinel, unsupported negative allowances as unknown/partial, zero, unknown, and partial normalization through bounded Connect JSON HTTP. | automated `internal/devin/adapter_test.go` and `internal/devin/sentinel_test.go` | `go test -race -shuffle=on -count=1 ./internal/devin` |
 | devin-boundaries | Missing, malformed, nonregular, symlinked, oversized, section-scoped, duplicate-key, and foreign-URL credential files fail closed; canceled, oversized, malformed, unauthorized, rate-limited, and transient responses are bounded and classified. | automated `internal/devin/adapter_test.go` | `go test -race -shuffle=on -count=1 ./internal/devin` |
 | devin-cli | Compact, JSON, scalar remaining and reset output, provider selection, account mismatch, absent credentials, 401 revocation, and 429 backoff preserve native CLI behavior. | automated `internal/cli/devin_test.go` | `go test -race -shuffle=on -count=1 ./internal/cli` |
-| devin-cache | Eligible hits avoid credential parsing and HTTP; the credential file fingerprint binds the cache entry. | automated `internal/devin/adapter_test.go` and `internal/cli/devin_test.go` | `go test -race -shuffle=on -count=1 ./internal/devin ./internal/cli` |
+| devin-cache | Eligible hits avoid credential parsing and HTTP; the credential file fingerprint and the `user_status_v2` normalization generation bind the cache entry, so an older any-negative-unlimited record cannot be served. | automated `internal/devin/adapter_test.go` and `internal/cli/devin_test.go` | `go test -race -shuffle=on -count=1 ./internal/devin ./internal/cli` |
 | devin-native-canary | An authorized usable credential file must establish the actual source route before native certification. | manual source-specific canary | Verified 2026-09-21 on this macOS host against `devin 3000.10.31`: a cold `--provider devin --profile default --format json` observation returned exit 0, fresh complete evidence, `native_file_http`/`devin_credentials_toml`, verified `userStatus.userId` binding, daily and weekly 100-percent windows with resets and pace, and unlimited `prompt_credits`; a `value` scalar returned `100`; a same-run `--cache=only` hit reused the original `observed_at` and relabeled identity `historical`; `--all` collected devin alongside other providers with independent failures. |
 
 The [source matrix](../provider-sources.md) records the authorization boundary.
 The Connect JSON contract is inferred from the installed Devin CLI binary's embedded `SeatManagementService` descriptors and one authorized live read; no published first-party schema is assumed.
 The documented enterprise consumption endpoints (`api.devin.ai` `/v3/enterprise/*`) require service-user permissions this Devin Pro account does not grant and are not used.
 Controlled fixtures prove implementation behavior; the 2026-09-21 canary above is the separate live-route evidence.
+The canary observed only the `-1` sentinel; no live account has been observed returning another negative value, so unsupported-negative handling is proven by controlled fixtures alone.

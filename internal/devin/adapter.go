@@ -24,6 +24,10 @@ const (
 	defaultTimeout   = 15 * time.Second
 	maxResponseBytes = 1 << 20
 	statusPath       = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
+	// responseBoundary versions the normalization generation bound into cache
+	// keys. v2 recognizes only the -1 unlimited sentinel, so records normalized
+	// under the earlier any-negative interpretation are never served.
+	responseBoundary = "user_status_v2"
 )
 
 type Options struct {
@@ -97,7 +101,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	return cache.Binding{
 		Provider:              "devin",
 		Profile:               "default",
-		ResponseBoundary:      "user_status",
+		ResponseBoundary:      responseBoundary,
 		SourceKind:            sourceIdentity.Kind,
 		SourceName:            sourceIdentity.Name,
 		CredentialFingerprint: fingerprint,

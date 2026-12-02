@@ -211,3 +211,132 @@ func writeDevinCLIStatus(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	fmt.Fprint(w, `{"userStatus":{"userId":"user-test","email":"user@example.com","teamId":"devin-team$account-test","teamsTier":"TEAMS_TIER_DEVIN_PRO","planStatus":{"planStart":"2026-09-17T13:57:49Z","planEnd":"2026-10-17T13:57:49Z","planInfo":{"planName":"Pro","billingStrategy":"BILLING_STRATEGY_QUOTA","monthlyPromptCredits":-1},"dailyQuotaRemainingPercent":80,"dailyQuotaResetAtUnix":"1790064000","weeklyQuotaRemainingPercent":60,"weeklyQuotaResetAtUnix":"1790496000","availablePromptCredits":-1}},"planInfo":{"planName":"Pro"}}`)
 }
+
+func writeDevinCLIUnsupportedNegative(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"userStatus":{"userId":"user-test","planStatus":{"planStart":"2026-09-17T13:57:49Z","planEnd":"2026-10-17T13:57:49Z","planInfo":{"monthlyPromptCredits":-1},"dailyQuotaRemainingPercent":80,"dailyQuotaResetAtUnix":"1790064000","weeklyQuotaRemainingPercent":60,"weeklyQuotaResetAtUnix":"1790496000","availablePromptCredits":-1,"availableFlowCredits":-2,"acuConsumed":"12.5","acuLimit":"-0.5"}}}`)
+}
+
+func TestExecute_native_Devin_unsupportedNegativeIsPartialNotUnlimited(t *testing.T) {
+	now := fixedCLINow()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeDevinCLIUnsupportedNegative(w)
+	}))
+	defer server.Close()
+	adapter := devinRuntimeAdapter(t, server, now)
+	for _, test := range []struct {
+		name    string
+		args    []string
+		want    []string
+		reject  []string
+		code    int
+		wantErr string
+	}{
+		{
+			name:    "JSON",
+			args:    []string{"--provider=devin", "--profile=default", "--cache=off", "--format=json"},
+			want:    []string{`"outcome":"partial"`, `"id":"acu_remaining","field":"remaining","state":"unknown"`, `"id":"flow_credits_remaining","field":"remaining","state":"unknown"`, `"id":"flow_credits_used","field":"used","state":"unknown"`, `"id":"prompt_credits_remaining","field":"remaining","state":"unlimited"`, `"id":"weekly_remaining","field":"remaining","state":"defined","amount":60`, `"id":"acu_used","field":"used","state":"defined","amount":12.5`},
+			reject:  []string{`"id":"acu_remaining","field":"remaining","state":"unlimited"`, `"id":"flow_credits_remaining","field":"remaining","state":"unlimited"`, `"id":"flow_credits_used","field":"used","state":"not_applicable"`},
+			code:    3,
+			wantErr: "remainder: partial evidence\n",
+		},
+		{
+			name:    "compact",
+			args:    []string{"--provider=devin", "--profile=default", "--cache=off"},
+			want:    []string{`provider="devin" profile="default"`, "partial"},
+			code:    3,
+			wantErr: "remainder: partial evidence\n",
+		},
+		{
+			name:    "scalar unsupported field is undefined",
+			args:    []string{"value", "--provider=devin", "--profile=default", "--window=flow_credits", "--field=remaining", "--cache=off"},
+			code:    2,
+			wantErr: "undefined",
+		},
+		{
+			name:    "scalar unsupported ACU field is undefined",
+			args:    []string{"value", "--provider=devin", "--profile=default", "--window=acu", "--field=remaining", "--cache=off"},
+			code:    2,
+			wantErr: "undefined",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := executeWithAdapterAt(t.Context(), test.args, &stdout, &stderr, "test", now, adapter)
+			t.Logf("exit=%d\nstdout=%s\nstderr=%s", code, stdout.String(), stderr.String())
+
+			if code != test.code || !strings.Contains(stderr.String(), test.wantErr) {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if test.code == 2 && stdout.Len() != 0 {
+				t.Fatalf("scalar stdout=%q", stdout.String())
+			}
+			for _, want := range test.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("missing %s in stdout=%q", want, stdout.String())
+				}
+			}
+			for _, reject := range test.reject {
+				if strings.Contains(stdout.String(), reject) {
+					t.Fatalf("unexpected %s in stdout=%q", reject, stdout.String())
+				}
+			}
+		})
+	}
+}
+
+func TestRuntimeAdapter_Devin_oldNormalizationCacheCannotCertifyUnlimited(t *testing.T) {
+	now := fixedCLINow()
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeDevinCLIUnsupportedNegative(w)
+	}))
+	defer server.Close()
+	adapter := devinRuntimeAdapter(t, server, now)
+	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+	adapter.newStore = func() (*cache.Store, error) { return store, nil }
+	request := evidence.Request{Provider: "devin", Profile: "default"}
+	current, err := adapter.devin.CacheBinding(t.Context(), request)
+	if err != nil {
+		t.Fatalf("CacheBinding: %v", err)
+	}
+	legacy := current
+	legacy.ResponseBoundary = "user_status"
+	amount := evidence.JSONNumber("12.5")
+	legacyObservation := evidence.Observation{
+		SchemaVersion: evidence.SchemaV1, Provider: "devin", Profile: "default",
+		Account:    evidence.AccountIdentity{LastObserved: "user-test", Binding: evidence.IdentityVerified},
+		Source:     evidence.SourceIdentity{Kind: "native_file_http", Name: "devin_credentials_toml"},
+		ObservedAt: now, Freshness: evidence.FreshFresh, Outcome: evidence.OutcomeComplete,
+		Windows: []evidence.Window{{ID: "acu", Scope: evidence.ScopeAccount, Unit: "acu", Limits: []evidence.Limit{
+			{ID: "acu_used", Field: evidence.Field("used"), Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}},
+			{ID: "acu_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnlimited}},
+		}}},
+	}
+	if _, err := store.Put(t.Context(), legacy, legacyObservation); err != nil {
+		t.Fatalf("seed legacy cache: %v", err)
+	}
+	legacyPath := store.SnapshotPath(legacy)
+	if legacyPath == store.SnapshotPath(current) {
+		t.Fatal("normalization generation does not change the cache key")
+	}
+
+	var onlyOut, onlyErr bytes.Buffer
+	onlyCode := executeWithAdapterAt(t.Context(), []string{"value", "--provider=devin", "--profile=default", "--window=acu", "--field=remaining", "--cache=only", "--max-age=1h"}, &onlyOut, &onlyErr, "test", now, adapter)
+	t.Logf("cache=only exit=%d stdout=%q stderr=%q", onlyCode, onlyOut.String(), onlyErr.String())
+	if onlyCode != 1 || onlyOut.Len() != 0 || onlyErr.String() != "remainder: cached provider evidence is unavailable\n" || requests.Load() != 0 {
+		t.Fatalf("cache=only served legacy record: code=%d stdout=%q stderr=%q requests=%d", onlyCode, onlyOut.String(), onlyErr.String(), requests.Load())
+	}
+
+	var autoOut, autoErr bytes.Buffer
+	autoCode := executeWithAdapterAt(t.Context(), []string{"--provider=devin", "--profile=default", "--cache=auto", "--max-age=1h", "--format=json"}, &autoOut, &autoErr, "test", now, adapter)
+	t.Logf("cache=auto exit=%d stdout=%s stderr=%q", autoCode, autoOut.String(), autoErr.String())
+	if autoCode != 3 || requests.Load() != 1 || !strings.Contains(autoOut.String(), `"id":"acu_remaining","field":"remaining","state":"unknown"`) || autoErr.String() != "remainder: partial evidence\n" {
+		t.Fatalf("cache=auto code=%d stdout=%q stderr=%q requests=%d", autoCode, autoOut.String(), autoErr.String(), requests.Load())
+	}
+	if _, err := os.Stat(legacyPath); err != nil {
+		t.Fatalf("legacy cache record was removed: %v", err)
+	}
+}
