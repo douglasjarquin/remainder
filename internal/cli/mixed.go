@@ -174,6 +174,8 @@ func assembleMixed(results []collectionResult, requests []evidence.Request, opts
 		result, found := resultFor(results, request)
 		if found && result.Result.Warning != "" {
 			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, result.Result.Warning))
+		} else if found && result.Result.CacheError != nil {
+			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cache.WarningBackoffNotPersisted))
 		}
 		if !found {
 			err := errors.New("collection returned no result")

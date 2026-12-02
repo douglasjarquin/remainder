@@ -119,14 +119,16 @@ func diagnosticsForDetail(request evidence.Request, detail observationDetail) []
 	}
 	if detail.result.Warning != "" {
 		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, detail.result.Warning))
+	} else if detail.result.CacheError != nil {
+		diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cache.WarningBackoffNotPersisted))
 	}
 	return diagnostics
 }
 
 func cacheWarningDiagnostic(request evidence.Request, warning cache.Warning) resultDiagnostic {
 	message := "cache warning"
-	if warning == cache.WarningStorageUnavailable {
-		message = string(cache.WarningStorageUnavailable)
+	if warning == cache.WarningStorageUnavailable || warning == cache.WarningBackoffNotPersisted {
+		message = string(warning)
 	}
 	provider, profile := diagnosticSelector(request)
 	return resultDiagnostic{Category: diagnosticCacheWarning, Origin: "cache", Scope: "storage", Provider: provider, Profile: profile, Message: message}
@@ -148,7 +150,20 @@ func diagnosticSelector(request evidence.Request) (evidence.Provider, evidence.P
 func observationFailureDiagnostics(observation evidence.Observation) []resultDiagnostic {
 	diagnostics := make([]resultDiagnostic, 0, len(observation.Failures))
 	for _, failure := range observation.Failures {
-		diagnostics = append(diagnostics, resultDiagnostic{Category: diagnosticQuotaCollectionFailure, Origin: "provider", Scope: failure.Scope, Provider: observation.Provider, Profile: observation.Profile, Message: failure.Message})
+		diagnostic := resultDiagnostic{Category: diagnosticQuotaCollectionFailure, Origin: "provider", Scope: failure.Scope, Provider: observation.Provider, Profile: observation.Profile, Message: failure.Message}
+		if failure.Cause != nil {
+			kind, providerRetryAt := cache.Classify(failure.Cause)
+			if kind != cache.FailureNone {
+				diagnostic.FailureKind = string(kind)
+			}
+			if !providerRetryAt.IsZero() {
+				diagnostic.ProviderRetryAt = formatDiagnosticTime(providerRetryAt)
+			}
+			if fetch, ok := errors.AsType[*cache.FetchError](failure.Cause); ok && fetch.Detail != "" {
+				diagnostic.FailureKind = fetch.Detail
+			}
+		}
+		diagnostics = append(diagnostics, diagnostic)
 	}
 	return diagnostics
 }

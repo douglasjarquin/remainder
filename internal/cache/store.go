@@ -13,7 +13,10 @@ import (
 	"github.com/douglasjarquin/remainder/internal/evidence"
 )
 
-const WarningStorageUnavailable Warning = "cache storage is unavailable; live collection bypasses caching"
+const (
+	WarningStorageUnavailable  Warning = "cache storage is unavailable; live collection bypasses caching"
+	WarningBackoffNotPersisted Warning = "cache failure backoff was not persisted"
+)
 
 type Store struct {
 	root    string
@@ -271,7 +274,9 @@ func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAcc
 		value.RetryAt = &retryAt
 	}
 	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
-		return failureResult(fetched.Err, failure, providerRetryAt, nil), fetched.Err
+		result := failureResult(fetched.Err, failure, providerRetryAt, nil)
+		result.CacheError = err
+		return result, fetched.Err
 	}
 	if decide(loadedRecord{state: recordSupported, record: value}, expectedAccount, policy, now, false) == decisionServeStale {
 		result := cachedResult(value, true)

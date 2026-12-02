@@ -105,6 +105,7 @@ type Window struct {
 type Failure struct {
 	Scope   string `json:"scope"`
 	Message string `json:"message"`
+	Cause   error  `json:"-"`
 }
 
 type Observation struct {

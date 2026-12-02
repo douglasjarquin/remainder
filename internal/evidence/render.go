@@ -193,7 +193,6 @@ func RenderJSON(observation Observation) ([]byte, error) {
 	}
 	windows := append([]Window(nil), observation.Windows...)
 	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
-	result.Windows = make([]jsonWindow, 0, len(windows))
 	for _, window := range windows {
 		limits := append([]Limit(nil), window.Limits...)
 		sort.Slice(limits, func(i, j int) bool { return limits[i].ID < limits[j].ID })

@@ -154,7 +154,7 @@ func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidenc
 	} else if revoked(rpcErr) {
 		return evidence.Observation{}, cache.FetchFailure(rpcErr)
 	} else if rpcErr != nil {
-		failures = append(failures, evidence.Failure{Scope: "plan", Message: safeFailure(rpcErr)})
+		failures = append(failures, evidence.Failure{Scope: "plan", Message: safeFailure(rpcErr), Cause: rpcErr})
 	} else if decodeErr := json.Unmarshal(body, &plan); decodeErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "plan", Message: "Cursor plan response is malformed JSON"})
 	}
@@ -163,7 +163,7 @@ func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidenc
 	} else if revoked(rpcErr) {
 		return evidence.Observation{}, cache.FetchFailure(rpcErr)
 	} else if rpcErr != nil {
-		failures = append(failures, evidence.Failure{Scope: "grok_bot", Message: safeFailure(rpcErr)})
+		failures = append(failures, evidence.Failure{Scope: "grok_bot", Message: safeFailure(rpcErr), Cause: rpcErr})
 	} else if decodeErr := json.Unmarshal(body, &sand); decodeErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "grok_bot", Message: "Cursor Grok Bot response is malformed JSON"})
 	}

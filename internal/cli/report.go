@@ -16,9 +16,15 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 	}
 	request := evidence.Request{Provider: opts.provider, Profile: opts.profile, Window: opts.window, Scope: opts.scope, Account: opts.account, Freshness: opts.freshness, All: opts.all}
 	detail := observeDetailed(cmd, adapter, request, opts.cachePolicy, opts.cacheSet)
+	if opts.format == formatJSONV2 {
+		if canceled := cmd.Context().Err(); canceled != nil {
+			detail.err = canceled
+		}
+	}
 	diagnostics := diagnosticsForDetail(request, detail)
+	evaluatedAt := now()
 	if detail.err != nil {
-		observations, outcome := canceledObservations(detail)
+		observations, outcome := canceledObservations(detail, opts, evaluatedAt)
 		if len(observations) != 0 {
 			diagnostics = append(diagnostics, observationFailureDiagnostics(observations[0])...)
 		}
@@ -29,13 +35,7 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 		diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, detail.result))
 		return writeV2Failure(ErrUnavailable, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
 	}
-	if opts.freshness == evidence.FreshOnly && observation.Freshness != evidence.FreshFresh {
-		diagnostics = append(diagnostics, diagnosticForError(request, evidence.ErrStale, detail.result))
-		return writeV2Failure(evidence.ErrStale, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
-	}
-	evaluatedAt := now()
-	observation = evidence.WithPace(observation, evaluatedAt)
-	observation, err := observation.ForRequest(evidence.Request{Provider: opts.provider, Profile: opts.profile, Window: opts.window, Scope: opts.scope, Account: opts.account, All: opts.all})
+	observation, err := selectReportObservation(observation, opts, evaluatedAt)
 	if err != nil {
 		diagnostics = append(diagnostics, diagnosticForError(request, err, detail.result))
 		return writeV2Failure(err, cmd.OutOrStdout(), opts, nil, diagnostics, evidence.OutcomeUnavailable)
@@ -76,7 +76,15 @@ func runReport(cmd *cobra.Command, adapter Adapter, opts options, now func() tim
 	return partialError(observation)
 }
 
-func canceledObservations(detail observationDetail) ([]evidence.Observation, evidence.Outcome) {
+func selectReportObservation(observation evidence.Observation, opts options, evaluatedAt time.Time) (evidence.Observation, error) {
+	if opts.freshness == evidence.FreshOnly && observation.Freshness != evidence.FreshFresh {
+		return evidence.Observation{}, evidence.ErrStale
+	}
+	observation = evidence.WithPace(observation, evaluatedAt)
+	return observation.ForRequest(evidence.Request{Provider: opts.provider, Profile: opts.profile, Window: opts.window, Scope: opts.scope, Account: opts.account, All: opts.all})
+}
+
+func canceledObservations(detail observationDetail, opts options, evaluatedAt time.Time) ([]evidence.Observation, evidence.Outcome) {
 	if !errors.Is(detail.err, context.Canceled) {
 		return nil, evidence.OutcomeUnavailable
 	}
@@ -84,7 +92,11 @@ func canceledObservations(detail observationDetail) ([]evidence.Observation, evi
 	if outcome != evidence.OutcomeComplete && outcome != evidence.OutcomePartial {
 		return nil, evidence.OutcomeUnavailable
 	}
-	return []evidence.Observation{detail.observation}, outcome
+	observation, err := selectReportObservation(detail.observation, opts, evaluatedAt)
+	if err != nil {
+		return nil, evidence.OutcomeUnavailable
+	}
+	return []evidence.Observation{observation}, outcome
 }
 
 func partialError(observation evidence.Observation) error {

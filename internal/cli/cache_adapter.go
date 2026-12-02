@@ -136,7 +136,7 @@ func observeDetailed(cmd *cobra.Command, adapter Adapter, request evidence.Reque
 			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
 		observation, err := adapter.Observe(cmd.Context(), request)
-		return detailAfterCollection(cmd, observationDetail{observation: observation, err: err})
+		return observationDetail{observation: observation, err: err}
 	}
 	cached, ok := adapter.(cacheAdapter)
 	if !ok {
@@ -144,7 +144,7 @@ func observeDetailed(cmd *cobra.Command, adapter Adapter, request evidence.Reque
 			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
 		observation, err := adapter.Observe(cmd.Context(), request)
-		return detailAfterCollection(cmd, observationDetail{observation: observation, err: err})
+		return observationDetail{observation: observation, err: err}
 	}
 	result, err := cached.ObserveWithCache(cmd.Context(), request, policy)
 	detail := detailAfterCollection(cmd, observationDetail{observation: result.Observation, result: result, err: err})
