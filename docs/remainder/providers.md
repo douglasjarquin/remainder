@@ -52,7 +52,10 @@ The stable categories are `quota_collection_failure`, `invalid_selection`, `canc
 A quota-collection diagnostic can add optional `failure_kind` when the provider or cache supplied a typed failure.
 Stable cache-treatment kinds are `revoked`, `transient`, `permanent`, and `account_mismatch`; a typed rate-limit failure uses the more specific `rate_limited` while keeping the existing transient retry policy.
 Provider-specific status handling is preserved, so one provider's forbidden response can be revoked while another's remains transient.
-When a cached observation carries a supplemental failure, the cache preserves only its sanitized failure classification and provider retry hint as metadata for JSON v2 diagnostics; v1 observation encoding remains unchanged.
+When a cached observation carries a supplemental failure, the strict v1 snapshot remains limited to its original schema.
+The cache stores only the sanitized failure classification, scope, index, and provider retry hint in a sibling mode-0600 `supplemental-failures.json` sidecar bound to the snapshot binding, generation, provider, observation time, and failure count.
+A matching valid sidecar restores typed metadata for JSON v2 diagnostics on a cache hit; missing, corrupt, or mismatched sidecars are ignored without failing the hit.
+The v1 observation encoding remains unchanged.
 `unknown` is explicit and is not collapsed into another category.
 `origin` identifies the broad decision owner (`provider`, `cache`, or `cli`), while `scope` names the narrower operation or evidence scope.
 Messages are sanitized human context only; they are not stable machine keys and never intentionally contain tokens, cookies, credential paths, raw provider response bodies, or raw error chains.

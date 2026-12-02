@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/evidence"
 )
 
 const maxRecordBytes = 4 << 20
@@ -86,24 +88,51 @@ func readRecord(path, wantBinding string) loadedRecord {
 	validRevocation := !value.Revoked || value.LastFailure != FailureNone
 	validAttempt := value.LastFailure == FailureNone && value.LastAttemptAt == nil && value.RetryAt == nil && !value.Revoked || value.LastFailure != FailureNone && value.LastAttemptAt != nil
 	validRetry := value.RetryAt == nil || value.LastFailure == FailureTransient
-	validSupplemental := validSupplementalFailures(value)
-	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry || !validSupplemental {
+	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry {
 		return loadedRecord{state: recordCorrupt}
 	}
-	return loadedRecord{state: recordSupported, record: value}
+	return loadedRecord{state: recordSupported, record: value, supplementalFailures: readSupplementalSidecar(path, value)}
 }
 
-func validSupplementalFailures(value record) bool {
-	if len(value.SupplementalFailures) == 0 {
-		return true
+func supplementalSidecarPath(snapshotPath string) string {
+	return filepath.Join(filepath.Dir(snapshotPath), "supplemental-failures.json")
+}
+
+func readSupplementalSidecar(snapshotPath string, value record) []supplementalFailure {
+	if value.Generation == "" || value.Observation == nil || len(value.Observation.Failures) == 0 {
+		return nil
 	}
-	if value.Observation == nil {
-		return false
+	path := supplementalSidecarPath(snapshotPath)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes || info.Mode().Perm()&0o077 != 0 {
+		return nil
 	}
-	for _, item := range value.SupplementalFailures {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	if err != nil || len(data) > maxRecordBytes {
+		return nil
+	}
+	var sidecar supplementalSidecar
+	if err := json.Unmarshal(data, &sidecar, json.RejectUnknownMembers(true), json.WithUnmarshalers(durationUnmarshalers)); err != nil {
+		return nil
+	}
+	observation := value.Observation
+	bound := sidecar.SchemaVersion == recordVersion && sidecar.BindingHash == value.BindingHash && sidecar.Generation == value.Generation && sidecar.Provider == observation.Provider && sidecar.ObservedAt.Equal(observation.ObservedAt) && sidecar.FailureCount == len(observation.Failures)
+	if !bound || len(sidecar.Failures) == 0 || !validSupplementalFailures(observation, sidecar.Failures) {
+		return nil
+	}
+	return sidecar.Failures
+}
+
+func validSupplementalFailures(observation *evidence.Observation, metadata []supplementalFailure) bool {
+	for _, item := range metadata {
 		validKind := item.Kind == FailureTransient || item.Kind == FailurePermanent || item.Kind == FailureRevoked || item.Kind == FailureAccountMismatch
 		validDetail := item.Detail == "" || item.Detail == FailureDetailRateLimited
-		if item.Index < 0 || item.Index >= len(value.Observation.Failures) || value.Observation.Failures[item.Index].Scope != item.Scope || !validKind || !validDetail {
+		if item.Index < 0 || item.Index >= len(observation.Failures) || observation.Failures[item.Index].Scope != item.Scope || !validKind || !validDetail {
 			return false
 		}
 	}
@@ -111,34 +140,64 @@ func validSupplementalFailures(value record) bool {
 }
 
 func writeRecord(path string, value record) error {
-	directory := filepath.Dir(path)
 	data, err := json.Marshal(value, json.Deterministic(true), json.WithMarshalers(durationMarshalers))
 	if err != nil {
 		return fmt.Errorf("encode cache record: %w", err)
 	}
-	temporary, err := os.CreateTemp(directory, ".snapshot-")
+	return writeAtomic0600(path, data, "cache snapshot")
+}
+
+func writeSupplementalSidecar(snapshotPath string, value record) error {
+	path := supplementalSidecarPath(snapshotPath)
+	metadata := supplementalFailureMetadata(value.Observation.Failures)
+	if len(metadata) == 0 {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	sidecar := supplementalSidecar{
+		SchemaVersion: recordVersion,
+		BindingHash:   value.BindingHash,
+		Generation:    value.Generation,
+		Provider:      value.Observation.Provider,
+		ObservedAt:    value.Observation.ObservedAt,
+		FailureCount:  len(value.Observation.Failures),
+		Failures:      metadata,
+	}
+	data, err := json.Marshal(sidecar, json.Deterministic(true), json.WithMarshalers(durationMarshalers))
 	if err != nil {
-		return fmt.Errorf("create cache snapshot: %w", err)
+		return err
+	}
+	return writeAtomic0600(path, data, "supplemental failure sidecar")
+}
+
+func writeAtomic0600(path string, data []byte, label string) error {
+	directory := filepath.Dir(path)
+	temporary, err := os.CreateTemp(directory, ".atomic-")
+	if err != nil {
+		return fmt.Errorf("create %s: %w", label, err)
 	}
 	temporaryPath := temporary.Name()
 	defer os.Remove(temporaryPath)
 	if err := temporary.Chmod(0o600); err != nil {
 		temporary.Close()
-		return fmt.Errorf("secure cache snapshot: %w", err)
+		return fmt.Errorf("secure %s: %w", label, err)
 	}
 	if _, err := temporary.Write(data); err != nil {
 		temporary.Close()
-		return fmt.Errorf("write cache snapshot: %w", err)
+		return fmt.Errorf("write %s: %w", label, err)
 	}
 	if err := temporary.Sync(); err != nil {
 		temporary.Close()
-		return fmt.Errorf("sync cache snapshot: %w", err)
+		return fmt.Errorf("sync %s: %w", label, err)
 	}
 	if err := temporary.Close(); err != nil {
-		return fmt.Errorf("close cache snapshot: %w", err)
+		return fmt.Errorf("close %s: %w", label, err)
 	}
 	if err := os.Rename(temporaryPath, path); err != nil {
-		return fmt.Errorf("replace cache snapshot: %w", err)
+		return fmt.Errorf("replace %s: %w", label, err)
 	}
 	directoryFile, err := os.Open(directory)
 	if err != nil {

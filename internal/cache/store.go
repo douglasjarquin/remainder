@@ -140,10 +140,12 @@ func (s *Store) putLocked(binding Binding, observation evidence.Observation, exi
 		return "", fmt.Errorf("create cache generation: %w", err)
 	}
 	generation := hex.EncodeToString(random)
-	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding), Generation: generation, Observation: &observation, SupplementalFailures: supplementalFailureMetadata(observation.Failures)}
-	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
+	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding), Generation: generation, Observation: &observation}
+	snapshotPath := s.SnapshotPath(binding)
+	if err := writeRecord(snapshotPath, value); err != nil {
 		return "", err
 	}
+	_ = writeSupplementalSidecar(snapshotPath, value)
 	return generation, nil
 }
 
@@ -208,9 +210,9 @@ func decide(loaded loadedRecord, expectedAccount string, policy Policy, now time
 func served(loaded loadedRecord, outcome decision) (Result, error, bool) {
 	switch outcome {
 	case decisionServeCached:
-		return cachedResult(loaded.record, false), nil, true
+		return cachedResult(loaded, false), nil, true
 	case decisionServeStale:
-		return staleResult(loaded.record), nil, true
+		return staleResult(loaded), nil, true
 	case decisionBackedOff:
 		retryAt := *loaded.record.RetryAt
 		return Result{FailureKind: loaded.record.LastFailure, RetryAt: &retryAt}, &BackoffError{RetryAt: retryAt}, true
@@ -221,8 +223,9 @@ func served(loaded loadedRecord, outcome decision) (Result, error, bool) {
 	}
 }
 
-func staleResult(value record) Result {
-	result := cachedResult(value, true)
+func staleResult(loaded loadedRecord) Result {
+	result := cachedResult(loaded, true)
+	value := loaded.record
 	if value.LastFailure != FailureNone {
 		result.FailureKind = value.LastFailure
 	}
@@ -277,9 +280,10 @@ func restoreSupplementalFailures(observation *evidence.Observation, metadata []s
 	}
 }
 
-func cachedResult(value record, stale bool) Result {
+func cachedResult(loaded loadedRecord, stale bool) Result {
+	value := loaded.record
 	observation := *value.Observation
-	restoreSupplementalFailures(&observation, value.SupplementalFailures)
+	restoreSupplementalFailures(&observation, loaded.supplementalFailures)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}
@@ -323,8 +327,10 @@ func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAcc
 		result.CacheError = err
 		return result, fetched.Err
 	}
-	if decide(loadedRecord{state: recordSupported, record: value}, expectedAccount, policy, now, false) == decisionServeStale {
-		result := cachedResult(value, true)
+	current.state = recordSupported
+	current.record = value
+	if decide(current, expectedAccount, policy, now, false) == decisionServeStale {
+		result := cachedResult(current, true)
 		result.CollectionError = fetched.Err
 		result.FailureKind = failure
 		result.ProviderRetryAt = retryHint(providerRetryAt)
