@@ -27,7 +27,11 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	if err != nil {
 		return cache.Binding{}, cache.FetchFailure(err)
 	}
-	return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fileFingerprint(a.authFile, info, ""), RevisionEvidence: cache.RevisionEvidenceDistinct}, nil
+	return fileBinding(a.authFile, info), nil
+}
+
+func fileBinding(path string, info os.FileInfo) cache.Binding {
+	return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fileFingerprint(path, info, ""), RevisionEvidence: cache.RevisionEvidenceDistinct}
 }
 
 func fileFingerprint(path string, info os.FileInfo, identity string) string {

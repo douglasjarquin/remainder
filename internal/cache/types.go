@@ -87,7 +87,7 @@ func (b Binding) Validate() error {
 }
 
 func SourceBindingReference(binding Binding) string {
-	if binding.Validate() != nil {
+	if binding.Validate() != nil || binding.RevisionEvidence != RevisionEvidenceDistinct {
 		return ""
 	}
 	value := "remainder-source-binding-v1\x00" + string(binding.Provider) + "\x00" + string(binding.Profile) + "\x00" + binding.ResponseBoundary + "\x00" + binding.SourceKind + "\x00" + binding.SourceName + "\x00" + binding.CredentialFingerprint

@@ -13,7 +13,7 @@ Status: implemented for deterministic fixtures, unavailable behavior, controlled
 - `internal/evidence/evidence.go`, `internal/evidence/parse.go`, `internal/evidence/render.go`, and `internal/evidence/select.go` own the typed observation, parsing, projections, and exact selection.
 - `internal/evidence/pace.go` derives per-window pace from one observation and a caller-supplied evaluation clock.
 - `internal/codex/adapter.go`, `internal/codex/auth.go`, `internal/codex/source.go`, and `internal/codex/normalize.go` own the selected native source, bounded I/O, source schema, and normalization.
-- `internal/cache/` owns versioned complete observations, source/auth metadata bindings, stable kernel locking, eligibility, and atomic replacement.
+- `internal/cache/` owns versioned complete observations, source/auth metadata bindings, stable kernel locking, eligibility, atomic replacement, and whole-sidecar rejection of provider/window/source-path metadata contradictions. File-backed JSON v2 source references require read-time revision evidence from the already-open credential file to match the selected cache binding exactly.
 
 ## Scenarios
 

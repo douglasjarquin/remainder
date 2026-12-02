@@ -116,12 +116,7 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	}
 	info, err := inspectAuthFile(a.authFile)
 	if err == nil {
-		identity := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(a.authFile), info.Size(), info.ModTime().UnixNano(), info.Mode())
-		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-			identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
-		}
-		fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-		return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceDistinct}, nil
+		return fileBinding(a.authFile, info), nil
 	}
 	if !errors.Is(err, errAuthFileMissing) || a.goos != "darwin" {
 		return cache.Binding{}, cache.FetchFailure(err)
@@ -135,35 +130,52 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: keychainSourceIdentity.Kind, SourceName: keychainSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceIndistinct}, nil
 }
 
+func fileBinding(path string, info os.FileInfo) cache.Binding {
+	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(path), info.Size(), info.ModTime().UnixNano(), info.Mode())
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
+	}
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
+	return cache.Binding{Provider: "claude", Profile: "default", ResponseBoundary: "profile_usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fingerprint, RevisionEvidence: cache.RevisionEvidenceDistinct}
+}
+
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	observation, _, _, err := a.ObserveWithBinding(ctx, request)
+	return observation, err
+}
+
+func (a Adapter) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
 	if err := validateRequest(request); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	credentials, source, err := a.acquireCredentials(ctx)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	profile, err := a.fetchProfile(ctx, credentials.accessToken)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	if request.Account != "" && request.Account != profile.accountID {
-		return evidence.Observation{}, evidence.ErrWrongAccount
+		return evidence.Observation{}, cache.Binding{}, false, evidence.ErrWrongAccount
 	}
 	usage, err := a.fetchUsage(ctx, credentials.accessToken)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	observation, err := normalize(usage, profile.accountID, a.now(), source)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
-	return observation, nil
+	if source == fileSourceIdentity && credentials.fileInfo != nil {
+		return observation, fileBinding(a.authFile, credentials.fileInfo), true, nil
+	}
+	return observation, cache.Binding{}, false, nil
 }
 
 func (a Adapter) acquireCredentials(ctx context.Context) (credentials, evidence.SourceIdentity, error) {

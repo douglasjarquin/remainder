@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -98,32 +99,40 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 		return cache.Binding{}, cache.FetchFailure(err)
 	}
 	defer file.Close()
-	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(authIdentity(path, info))))
+	return fileBinding(path, info), nil
+}
+
+func fileBinding(path string, info os.FileInfo) cache.Binding {
 	return cache.Binding{
 		Provider:              "devin",
 		Profile:               "default",
 		ResponseBoundary:      responseBoundary,
 		SourceKind:            sourceIdentity.Kind,
 		SourceName:            sourceIdentity.Name,
-		CredentialFingerprint: fingerprint,
+		CredentialFingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(authIdentity(path, info)))),
 		RevisionEvidence:      cache.RevisionEvidenceDistinct,
-	}, nil
+	}
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	observation, _, _, err := a.ObserveWithBinding(ctx, request)
+	return observation, err
+}
+
+func (a Adapter) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
 	if err := validateRequest(request); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
 	path, err := resolveAuthFile(a.authFile)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	credential, err := readCredentials(path)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	endpoint := a.endpoint
 	if endpoint == "" {
@@ -136,9 +145,9 @@ func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidenc
 	defer cancel()
 	observation, err := a.fetch(ctx, endpoint, credential.apiKey, request.Account)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
-	return observation, nil
+	return observation, fileBinding(path, credential.fileInfo), true, nil
 }
 
 func validateRequest(request evidence.Request) error {

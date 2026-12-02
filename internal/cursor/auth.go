@@ -69,23 +69,23 @@ func inspectOwnedRegularFile(path, description string) (os.FileInfo, error) {
 	return info, nil
 }
 
-func readAccessToken(path string, now time.Time) (string, error) {
-	body, _, err := readOwnedRegularFile(path, "Cursor CLI authentication file")
+func readAccessToken(path string, now time.Time) (string, os.FileInfo, error) {
+	body, info, err := readOwnedRegularFile(path, "Cursor CLI authentication file")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var raw authFile
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return "", fmt.Errorf("%w: Cursor CLI authentication file is malformed", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI authentication file is malformed", ErrInvalidAuth)
 	}
 	token := strings.TrimSpace(raw.AccessToken)
 	if token == "" {
-		return "", fmt.Errorf("%w: Cursor CLI authentication file lacks a nonempty accessToken", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI authentication file lacks a nonempty accessToken", ErrInvalidAuth)
 	}
 	if expiredJWT(token, now) {
-		return "", fmt.Errorf("%w: Cursor CLI access token is expired", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI access token is expired", ErrInvalidAuth)
 	}
-	return token, nil
+	return token, info, nil
 }
 
 func readOwnedRegularFile(path, description string) ([]byte, os.FileInfo, error) {

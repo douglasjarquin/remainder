@@ -111,38 +111,44 @@ func (a Adapter) WithKeychainPrompt() Adapter {
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	observation, _, _, err := a.ObserveWithBinding(ctx, request)
+	return observation, err
+}
+
+func (a Adapter) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
 	if err := a.validateRequest(ctx, request); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
 	callerCtx := ctx
 	ctx, cancel := context.WithTimeout(callerCtx, a.timeout)
 	defer cancel()
 	var token string
+	var fileInfo os.FileInfo
 	var source evidence.SourceIdentity
 	var err error
 	if a.goos == "darwin" {
 		if !a.allowKeychainPrompt {
-			return evidence.Observation{}, cache.FetchFailure(ErrKeychainPromptRequired)
+			return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(ErrKeychainPromptRequired)
 		}
 		token, err = a.readMacAccessToken(ctx)
 		source = keychainSourceIdentity
 	} else {
-		token, err = readAccessToken(a.authFile, a.now())
+		token, fileInfo, err = readAccessToken(a.authFile, a.now())
 		source = fileSourceIdentity
 	}
 	if err != nil {
 		if callerErr := callerCtx.Err(); callerErr != nil {
-			return evidence.Observation{}, callerErr
+			return evidence.Observation{}, cache.Binding{}, false, callerErr
 		}
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	usageBody, err := a.postRPC(ctx, token, "GetCurrentPeriodUsage")
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	usage, err := decodeUsage(usageBody)
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	observedAt := a.now()
 
@@ -150,27 +156,34 @@ func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidenc
 	var sand sandResponse
 	failures := make([]evidence.Failure, 0, 2)
 	if body, rpcErr := a.postRPC(ctx, token, "GetPlanInfo"); callerCtx.Err() != nil {
-		return evidence.Observation{}, callerCtx.Err()
+		return evidence.Observation{}, cache.Binding{}, false, callerCtx.Err()
 	} else if revoked(rpcErr) {
-		return evidence.Observation{}, cache.FetchFailure(rpcErr)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(rpcErr)
 	} else if rpcErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "plan", Message: safeFailure(rpcErr), Cause: rpcErr})
 	} else if decodeErr := json.Unmarshal(body, &plan); decodeErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "plan", Message: "Cursor plan response is malformed JSON"})
 	}
 	if body, rpcErr := a.postRPC(ctx, token, "GetSandUsageStatus"); callerCtx.Err() != nil {
-		return evidence.Observation{}, callerCtx.Err()
+		return evidence.Observation{}, cache.Binding{}, false, callerCtx.Err()
 	} else if revoked(rpcErr) {
-		return evidence.Observation{}, cache.FetchFailure(rpcErr)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(rpcErr)
 	} else if rpcErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "grok_bot", Message: safeFailure(rpcErr), Cause: rpcErr})
 	} else if decodeErr := json.Unmarshal(body, &sand); decodeErr != nil {
 		failures = append(failures, evidence.Failure{Scope: "grok_bot", Message: "Cursor Grok Bot response is malformed JSON"})
 	}
 	if err := callerCtx.Err(); err != nil {
-		return evidence.Observation{}, err
+		return evidence.Observation{}, cache.Binding{}, false, err
 	}
-	return normalize(usage, plan, sand, failures, observedAt, source)
+	observation, err := normalize(usage, plan, sand, failures, observedAt, source)
+	if err != nil {
+		return evidence.Observation{}, cache.Binding{}, false, err
+	}
+	if source == fileSourceIdentity && fileInfo != nil {
+		return observation, fileBinding(a.authFile, fileInfo), true, nil
+	}
+	return observation, cache.Binding{}, false, nil
 }
 
 func (a Adapter) validateRequest(ctx context.Context, request evidence.Request) error {

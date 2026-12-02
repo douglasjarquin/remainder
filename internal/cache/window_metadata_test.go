@@ -17,12 +17,12 @@ import (
 func metadataTestObservation(now time.Time) evidence.Observation {
 	observation := testObservation(now)
 	amount := evidence.JSONNumber("80")
-	observation.Windows = []evidence.Window{{ID: "weekly", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "weekly_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}}}
+	observation.Windows = []evidence.Window{{ID: "code_review_weekly", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "weekly_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}}}
 	observation.Windows[0].Metadata = &evidence.WindowMetadata{
-		SourceIdentifiers:  []string{"provider.raw_window"},
+		SourceIdentifiers:  []string{"code_review_rate_limit.secondary_window"},
 		ProviderIdentifier: "raw/model identifier",
 		Category:           evidence.WindowCategoryRestriction,
-		Applicability:      evidence.WindowApplicability{Kind: evidence.ApplicabilityFeature, Subject: "raw/model identifier"},
+		Applicability:      evidence.WindowApplicability{Kind: evidence.ApplicabilityFeature, Subject: "code_review"},
 		Pool:               evidence.WindowPool{Status: evidence.PoolStatusUnknown},
 	}
 	return observation
@@ -153,7 +153,7 @@ func TestStore_WindowMetadataRoundTripsOutsideStrictSnapshot(t *testing.T) {
 
 	result := resolveMetadataHit(t, store, binding)
 	metadata := result.Observation.Windows[0].Metadata
-	if metadata == nil || metadata.ProviderIdentifier != "raw/model identifier" || len(metadata.SourceIdentifiers) != 1 || metadata.SourceIdentifiers[0] != "provider.raw_window" || metadata.Applicability.Kind != evidence.ApplicabilityFeature {
+	if metadata == nil || metadata.ProviderIdentifier != "raw/model identifier" || len(metadata.SourceIdentifiers) != 1 || metadata.SourceIdentifiers[0] != "code_review_rate_limit.secondary_window" || metadata.Applicability.Kind != evidence.ApplicabilityFeature {
 		t.Fatalf("restored metadata=%+v", metadata)
 	}
 	original.Account.Binding = evidence.IdentityHistorical
@@ -216,5 +216,89 @@ func TestStore_ObservationWithoutMetadataRemovesStaleWindowMetadataSidecar(t *te
 	result := resolveMetadataHit(t, store, binding)
 	if result.Observation.Windows[0].Metadata != nil {
 		t.Fatalf("metadata=%+v", result.Observation.Windows[0].Metadata)
+	}
+}
+
+func providerMetadataBinding(provider evidence.Provider) cache.Binding {
+	return cache.Binding{Provider: provider, Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: string(provider) + "_auth", CredentialFingerprint: "fingerprint"}
+}
+
+func providerMetadataObservation(provider evidence.Provider, now time.Time, windows ...evidence.Window) evidence.Observation {
+	observation := testObservation(now)
+	observation.Provider = provider
+	observation.Source = evidence.SourceIdentity{Kind: "native_file_http", Name: string(provider) + "_auth"}
+	observation.Windows = windows
+	return observation
+}
+
+func metadataTestWindow(id evidence.WindowID, metadata *evidence.WindowMetadata) evidence.Window {
+	amount := evidence.JSONNumber("80")
+	return evidence.Window{ID: id, Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: string(id) + "_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}, Metadata: metadata}
+}
+
+func unknownMetadata(sources ...string) *evidence.WindowMetadata {
+	return &evidence.WindowMetadata{SourceIdentifiers: sources, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
+}
+
+func TestStore_WindowMetadataAcceptsPinnedProviderApplicabilityRules(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		provider evidence.Provider
+		window   evidence.Window
+	}{
+		{"grok", metadataTestWindow("product:api", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_7"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityProduct, Subject: "1"}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}})},
+		{"devin", metadataTestWindow("daily", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.dailyQuotaRemainingPercent", "userStatus.planStatus.dailyQuotaResetAtUnix"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityAccount}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}})},
+	} {
+		t.Run(string(test.provider), func(t *testing.T) {
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := providerMetadataBinding(test.provider)
+			if _, err := store.Put(t.Context(), binding, providerMetadataObservation(test.provider, now, test.window)); err != nil {
+				t.Fatal(err)
+			}
+			result := resolveMetadataHit(t, store, binding)
+			if result.Observation.Windows[0].Metadata == nil || result.Observation.Windows[0].Metadata.Applicability != test.window.Metadata.Applicability {
+				t.Fatalf("metadata=%+v", result.Observation.Windows[0].Metadata)
+			}
+		})
+	}
+}
+
+func TestStore_WindowMetadataRejectsProviderApplicabilityContradictionsAsWhole(t *testing.T) {
+	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		name     string
+		provider evidence.Provider
+		valid    evidence.Window
+		forged   evidence.Window
+		kind     evidence.ApplicabilityKind
+		subject  string
+	}{
+		{"codex additional feature", "codex", metadataTestWindow("weekly", unknownMetadata("rate_limit.secondary_window")), metadataTestWindow("model_x_window_3600", unknownMetadata("additional_rate_limits[0].rate_limit.primary_window")), evidence.ApplicabilityFeature, "code_review"},
+		{"codex base feature", "codex", metadataTestWindow("credits", &evidence.WindowMetadata{SourceIdentifiers: []string{"credits"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), metadataTestWindow("weekly", unknownMetadata("rate_limit.secondary_window")), evidence.ApplicabilityFeature, "code_review"},
+		{"grok prepaid product", "grok", metadataTestWindow("credits", unknownMetadata("GetGrokCreditsConfigResponse.credits_config.field_1")), metadataTestWindow("prepaid", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_12"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), evidence.ApplicabilityProduct, "1"},
+		{"grok shared product", "grok", metadataTestWindow("prepaid", &evidence.WindowMetadata{SourceIdentifiers: []string{"GetGrokCreditsConfigResponse.credits_config.field_12"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), metadataTestWindow("credits", unknownMetadata("GetGrokCreditsConfigResponse.credits_config.field_1")), evidence.ApplicabilityProduct, "1"},
+		{"devin acu account", "devin", metadataTestWindow("daily", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.dailyQuotaRemainingPercent"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityAccount}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), metadataTestWindow("acu", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.acuConsumed"}, Category: evidence.WindowCategoryAllowance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), evidence.ApplicabilityAccount, ""},
+		{"devin credit account", "devin", metadataTestWindow("daily", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.dailyQuotaRemainingPercent"}, Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityAccount}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), metadataTestWindow("prompt_credits", &evidence.WindowMetadata{SourceIdentifiers: []string{"userStatus.planStatus.usedPromptCredits"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}), evidence.ApplicabilityAccount, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
+			binding := providerMetadataBinding(test.provider)
+			if _, err := store.Put(t.Context(), binding, providerMetadataObservation(test.provider, now, test.valid, test.forged)); err != nil {
+				t.Fatal(err)
+			}
+			rewriteWindowMetadataSidecar(t, metadataSidecarPath(store, binding), func(sidecar map[string]any) {
+				applicability := map[string]any{"kind": string(test.kind)}
+				if test.subject != "" {
+					applicability["subject"] = test.subject
+				}
+				sidecar["windows"].([]any)[1].(map[string]any)["applicability"] = applicability
+			})
+			result := resolveMetadataHit(t, store, binding)
+			for index, window := range result.Observation.Windows {
+				if window.Metadata != nil {
+					t.Fatalf("window %d restored metadata from contradictory sidecar: %+v", index, window.Metadata)
+				}
+			}
+		})
 	}
 }

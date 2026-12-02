@@ -95,14 +95,14 @@ func resultMetadata(observations []evidence.Observation) []resultObservationMeta
 			Windows:       make(map[evidence.WindowID]resultWindowMetadata, len(observation.Windows)),
 		}
 		for _, window := range observation.Windows {
-			item.Windows[window.ID] = metadataForWindow(window)
+			item.Windows[window.ID] = metadataForWindow(observation.Provider, window)
 		}
 		metadata = append(metadata, item)
 	}
 	return metadata
 }
 
-func metadataForWindow(window evidence.Window) resultWindowMetadata {
+func metadataForWindow(provider evidence.Provider, window evidence.Window) resultWindowMetadata {
 	result := resultWindowMetadata{
 		Category:      evidence.WindowCategoryUnknown,
 		Applicability: resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"},
@@ -129,6 +129,11 @@ func metadataForWindow(window evidence.Window) resultWindowMetadata {
 	}
 	// No provider in the current supported slice supplies established-pool
 	// evidence; refuse to render even an in-memory contradictory claim.
+	if !evidence.WindowMetadataProvenanceValid(provider, window.ID, metadata) {
+		result.Category = evidence.WindowCategoryUnknown
+		result.Applicability = resultApplicability{Kind: evidence.ApplicabilityUnknown, Execution: "unknown"}
+		result.Pool = resultPool{Status: evidence.PoolStatusUnknown}
+	}
 	return result
 }
 

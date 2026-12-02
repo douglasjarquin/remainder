@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -42,10 +43,98 @@ func runJSONV2Provider(t *testing.T, adapter runtimeAdapter, now time.Time, prov
 	args = append(args, extra...)
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", now, adapter)
-	if stderr.Len() != 0 {
+	if stderr.Len() != 0 && stderr.String() != "remainder: warning: "+string(cache.WarningStorageUnavailable)+"\n" {
 		t.Fatalf("stderr=%q stdout=%q", stderr.String(), stdout.String())
 	}
 	return code, stdout.String()
+}
+
+func assertStorageWarningAndUnknownBinding(t *testing.T, output string) {
+	t.Helper()
+	if jsonV2SourceBindingStatus(t, output) != "unknown" {
+		t.Fatalf("stdout=%q", output)
+	}
+	envelope := decodeV2Raw(t, output)
+	diagnostics, _ := envelope["diagnostics"].([]any)
+	for _, item := range diagnostics {
+		diagnostic, _ := item.(map[string]any)
+		if diagnostic["category"] == "cache_warning" && diagnostic["message"] == string(cache.WarningStorageUnavailable) {
+			return
+		}
+	}
+	t.Fatalf("missing storage warning diagnostics=%v stdout=%q", diagnostics, output)
+}
+
+func TestExecuteJSONV2_ClaudeKeychainStoreInitFailureStaysUnknown(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain source route")
+	}
+	now := fixedCLINow()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/profile") {
+			fmt.Fprint(w, `{"account":{"uuid":"account-1"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"five_hour":{"utilization":0}}`)
+	}))
+	t.Cleanup(server.Close)
+	adapter := runtimeAdapter{
+		claude: claude.New(claude.Options{
+			AuthFile:        filepath.Join(t.TempDir(), "missing", ".credentials.json"),
+			ProfileEndpoint: server.URL + "/profile",
+			UsageEndpoint:   server.URL + "/usage",
+			Client:          server.Client(),
+			Timeout:         time.Second,
+			Now:             func() time.Time { return now },
+			KeychainReader: func(context.Context) ([]byte, error) {
+				return []byte(`{"claudeAiOauth":{"accessToken":"synthetic-keychain-secret","expiresAt":1788973200000}}`), nil
+			},
+		}).WithKeychainPrompt(),
+		newStore: func() (*cache.Store, error) { return nil, errors.New("synthetic store initialization failure") },
+	}
+	code, output := runJSONV2Provider(t, adapter, now, "claude")
+	if code != 0 {
+		t.Fatalf("code=%d stdout=%q", code, output)
+	}
+	assertStorageWarningAndUnknownBinding(t, output)
+}
+
+func TestExecuteJSONV2_CursorKeychainStoreInitFailureStaysUnknown(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS Keychain source route")
+	}
+	now := fixedCLINow()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch filepath.Base(r.URL.Path) {
+		case "GetCurrentPeriodUsage":
+			fmt.Fprint(w, `{"billingCycleEnd":"2026-09-15T00:00:00Z","planUsage":{"totalPercentUsed":0}}`)
+		case "GetPlanInfo", "GetSandUsageStatus":
+			fmt.Fprint(w, `{}`)
+		default:
+			t.Fatalf("unexpected RPC %q", r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+	configFile := filepath.Join(t.TempDir(), "cli-config.json")
+	if err := os.WriteFile(configFile, []byte(`{"authInfo":{"authId":"user-1","email":"person@example.test"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adapter := runtimeAdapter{
+		cursor: cursor.New(cursor.Options{
+			ConfigFile:     configFile,
+			KeychainReader: func(context.Context) (string, error) { return "synthetic-cursor-secret", nil },
+			Endpoint:       server.URL,
+			Client:         server.Client(),
+			Timeout:        time.Second,
+			Now:            func() time.Time { return now },
+		}).WithKeychainPrompt(),
+		newStore: func() (*cache.Store, error) { return nil, errors.New("synthetic store initialization failure") },
+	}
+	code, output := runJSONV2Provider(t, adapter, now, "cursor")
+	if code != 0 {
+		t.Fatalf("code=%d stdout=%q", code, output)
+	}
+	assertStorageWarningAndUnknownBinding(t, output)
 }
 
 func TestExecuteJSONV2_ClaudeKeychainRotationAndProfileAccountChangeStayUnknown(t *testing.T) {
@@ -155,7 +244,7 @@ func TestExecuteJSONV2_CursorKeychainOnlyRotationStaysUnknown(t *testing.T) {
 }
 
 func TestMetadataForWindowRefusesUnprovenPoolEvidence(t *testing.T) {
-	result := metadataForWindow(evidence.Window{Metadata: &evidence.WindowMetadata{Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusEstablished, ID: "arbitrary", JointlyLimits: []evidence.WindowID{"daily"}}}})
+	result := metadataForWindow("codex", evidence.Window{Metadata: &evidence.WindowMetadata{Category: evidence.WindowCategoryRestriction, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusEstablished, ID: "arbitrary", JointlyLimits: []evidence.WindowID{"daily"}}}})
 	if result.Pool.Status != evidence.PoolStatusUnknown || result.Pool.ID != "" || len(result.Pool.JointlyLimits) != 0 {
 		t.Fatalf("pool=%+v", result.Pool)
 	}

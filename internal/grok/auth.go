@@ -16,9 +16,10 @@ import (
 const maxAuthBytes = 1 << 20
 
 type credentials struct {
-	token   string
-	account string
-	team    string
+	token    string
+	account  string
+	team     string
+	fileInfo os.FileInfo
 }
 
 type candidate struct {
@@ -140,7 +141,7 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 			return credentials{}, errors.New("Grok consumer session is expired")
 		}
 	}
-	return credentials{token: selected.token, account: selected.account, team: selected.team}, nil
+	return credentials{token: selected.token, account: selected.account, team: selected.team, fileInfo: final}, nil
 }
 
 func credentialCandidates(root map[string]any) []candidate {

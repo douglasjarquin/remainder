@@ -49,7 +49,7 @@ They do not access credentials, Keychain items, SQLite databases, cookies, provi
 
 ## JSON v2 metadata evidence
 
-The applicability assertions exposed by the versioned result are limited to these source facts:
+The applicability assertions exposed by the versioned result are limited to these source facts. Cache restoration applies the same provider, window, source-path, category, and applicability agreement rules and rejects the entire metadata sidecar when any entry contradicts them.
 
 - Codex: the pinned collector separately names `code_review_rate_limit` and its code-review windows at [lines 393-401](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts#L393-L401), while `additional_rate_limits` are described as model-or-feature extras keyed by `metered_feature`/`limit_name` at [lines 476-495](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts#L476-L495).
   Remainder therefore treats only the literal code-review container as feature applicability; additional raw identifiers remain unassigned to a model or execution.

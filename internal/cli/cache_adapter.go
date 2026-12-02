@@ -85,7 +85,9 @@ func (a runtimeAdapter) ObserveWithCache(ctx context.Context, request evidence.R
 		}
 		observation, verified, fetchErr := observeAndVerifyBinding(ctx, provider, request, binding)
 		if verified {
-			observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
+			if reference := cache.SourceBindingReference(binding); reference != "" {
+				observation.SourceBinding = evidence.SourceBinding{Reference: reference}
+			}
 		}
 		return cache.Result{Observation: observation, Warning: cache.WarningStorageUnavailable, CacheError: err}, fetchErr
 	}
@@ -95,13 +97,23 @@ func (a runtimeAdapter) ObserveWithCache(ctx context.Context, request evidence.R
 		freshBindingVerified = fetchErr == nil && verified
 		return cache.FetchResult{Observation: observation, Err: fetchErr, SkipPersist: fetchErr == nil && !verified}
 	})
-	if result.Observation.Provider != "" && (result.FromCache || freshBindingVerified) && binding.RevisionEvidence == cache.RevisionEvidenceDistinct {
-		result.Observation.SourceBinding = evidence.SourceBinding{Reference: cache.SourceBindingReference(binding)}
+	if reference := cache.SourceBindingReference(binding); result.Observation.Provider != "" && (result.FromCache || freshBindingVerified) && reference != "" {
+		result.Observation.SourceBinding = evidence.SourceBinding{Reference: reference}
 	}
 	return result, err
 }
 
 func observeAndVerifyBinding(ctx context.Context, provider nativeAdapter, request evidence.Request, binding cache.Binding) (evidence.Observation, bool, error) {
+	if observer, ok := provider.(bindingObservingAdapter); ok {
+		observation, actual, hasReceipt, err := observer.ObserveWithBinding(ctx, request)
+		if err != nil || observation.Provider == "" {
+			return observation, false, err
+		}
+		if binding.RevisionEvidence != cache.RevisionEvidenceDistinct {
+			return observation, true, nil
+		}
+		return observation, hasReceipt && actual == binding, nil
+	}
 	observation, err := provider.Observe(ctx, request)
 	if err != nil || observation.Provider == "" {
 		return observation, false, err
@@ -109,11 +121,11 @@ func observeAndVerifyBinding(ctx context.Context, provider nativeAdapter, reques
 	if binding.RevisionEvidence != cache.RevisionEvidenceDistinct {
 		return observation, true, nil
 	}
-	actual, verifyErr := provider.CacheBinding(ctx, request)
-	if verifyErr != nil || actual != binding {
-		return observation, false, nil
-	}
-	return observation, true, nil
+	return observation, false, nil
+}
+
+type bindingObservingAdapter interface {
+	ObserveWithBinding(context.Context, evidence.Request) (evidence.Observation, cache.Binding, bool, error)
 }
 
 type nativeAdapter interface {

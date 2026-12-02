@@ -65,11 +65,11 @@ When observations are present, the envelope adds `observation_metadata`, an arra
 Each entry repeats `provider`, `profile`, and `observed_at`, then adds `source_binding` and `windows`.
 The embedded v1 observations remain authoritative for timestamps, units, values, windows, account identity, freshness, and outcome; consumers must not treat metadata as a replacement observation schema.
 
-`source_binding.status` is `established` only when the existing cache-binding path established the selected local source context and the post-collection verification still matches the credential revision used for a fresh observation.
+`source_binding.status` is `established` only when the cache binding is revision-distinct and the credential revision captured from the same already-open file used for a fresh credential read exactly matches the selected cache binding.
 Its `reference` is an opaque `sbv1_` value whose only supported comparisons are equality and inequality.
 The same selected context produces the same reference on live and cache-hit paths.
 A different selected source or credential revision produces a distinct reference, while `unknown` means no reference is available.
-If replacement during collection cannot be reconciled, the fresh observation remains available with `unknown` binding and is not cached under the old binding.
+If the credential file is replaced before or during collection, including a replacement that is restored before collection returns, the fresh observation remains available with `unknown` binding and is not cached under the old binding.
 Claude and Cursor macOS Keychain bindings do not distinguish Keychain-only credential revisions, so those routes report `unknown` on both live and cached observations.
 The reference is not a provider account ID, does not prove remote account ownership, and is not safe to use as a cache key, credential fingerprint, secret, or cross-machine identity.
 It intentionally changes when the underlying local binding inputs change; consumers must not parse it or expect stability across Remainder versions beyond the documented `sbv1` semantics.

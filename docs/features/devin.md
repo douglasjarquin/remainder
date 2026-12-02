@@ -46,7 +46,7 @@ No credit pool is combined with the percentage quota windows.
 JSON v2 metadata preserves the exact `userStatus.planStatus` field paths for these families.
 Daily and weekly percentage restrictions are account-applicable; ACU and credit families keep unknown applicability when the response does not prove which SWE invocation or product consumes them.
 Their pool status remains unknown, and identical credit units are not evidence of a shared spendable pool.
-A cache metadata sidecar cannot override that boundary; an established-pool claim is contradictory for this provider slice and rejects the whole sidecar.
+A cache metadata sidecar cannot override that boundary; an established-pool claim or account applicability on ACU or a credit family is contradictory and rejects the whole sidecar. JSON v2 source references are derived only when the revision captured from the already-open credential file used by collection exactly matches the cache binding.
 
 ## Scenarios
 

@@ -8,7 +8,7 @@ import (
 )
 
 func TestSourceBindingReferenceIsStableDistinctAndDomainSeparated(t *testing.T) {
-	binding := Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-fingerprint"}
+	binding := Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-fingerprint", RevisionEvidence: RevisionEvidenceDistinct}
 	reference := SourceBindingReference(binding)
 	if !strings.HasPrefix(reference, "sbv1_") || len(reference) != len("sbv1_")+64 {
 		t.Fatalf("reference=%q", reference)
@@ -25,11 +25,11 @@ func TestSourceBindingReferenceIsStableDistinctAndDomainSeparated(t *testing.T) 
 	}
 
 	mutations := []Binding{
-		{Provider: "grok", Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint},
-		{Provider: binding.Provider, Profile: "other", ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint},
-		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: "other", SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint},
-		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: "other", SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint},
-		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: "other", CredentialFingerprint: binding.CredentialFingerprint},
+		{Provider: "grok", Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint, RevisionEvidence: RevisionEvidenceDistinct},
+		{Provider: binding.Provider, Profile: "other", ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint, RevisionEvidence: RevisionEvidenceDistinct},
+		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: "other", SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint, RevisionEvidence: RevisionEvidenceDistinct},
+		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: "other", SourceName: binding.SourceName, CredentialFingerprint: binding.CredentialFingerprint, RevisionEvidence: RevisionEvidenceDistinct},
+		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: "other", CredentialFingerprint: binding.CredentialFingerprint, RevisionEvidence: RevisionEvidenceDistinct},
 		{Provider: binding.Provider, Profile: binding.Profile, ResponseBoundary: binding.ResponseBoundary, SourceKind: binding.SourceKind, SourceName: binding.SourceName, CredentialFingerprint: "other"},
 	}
 	for index, mutation := range mutations {
@@ -39,5 +39,10 @@ func TestSourceBindingReferenceIsStableDistinctAndDomainSeparated(t *testing.T) 
 	}
 	if SourceBindingReference(Binding{}) != "" {
 		t.Fatal("invalid binding produced a reference")
+	}
+	indistinct := binding
+	indistinct.RevisionEvidence = RevisionEvidenceIndistinct
+	if SourceBindingReference(indistinct) != "" {
+		t.Fatal("revision-indistinct binding produced a reference")
 	}
 }

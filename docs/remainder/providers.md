@@ -79,7 +79,7 @@ The reference is not provider account identity, does not prove remote account ow
 It is also distinct from the internal credential fingerprint and raw cache key.
 It never contains the credential, credential contents, raw credential path, internal fingerprint, or cache key.
 When the existing binding cannot be established, or an explicit `--cache=off` invocation bypasses the binding machinery, the status remains `unknown` rather than inventing a source context.
-A refresh verifies the post-collection binding before labeling or persisting fresh evidence; if the local credential source was replaced during collection, the observation is emitted with `unknown` binding and is not written under the earlier namespace.
+A refresh carries revision evidence from the same already-open credential file used by the provider read; no additional credential read or provider request is made. If that read-time revision differs from the cache binding, or cannot be proven for a revision-distinct file source, the observation is emitted with `unknown` binding and is not written under the earlier namespace, even when the original path is restored before collection returns.
 Keychain-backed Claude and Cursor namespaces are stable source contexts but cannot distinguish a Keychain-only credential rotation without another credential read, so live and cached observations on those routes always use `unknown` source binding.
 
 Window metadata contains only evidence Remainder can establish.
@@ -109,7 +109,7 @@ ACU and prompt/flow/flex credit families retain their units and balances with un
 
 New cache records store this additive metadata in a sibling mode-0600 `window-metadata.json` sidecar bound to the snapshot binding, generation, provider, observation time, and exact window membership.
 The strict `snapshot.json` observation schema remains unchanged.
-A sidecar is accepted or rejected as a whole: missing, corrupt, mismatched, incomplete, contradictory, or legacy-absent sidecars restore no metadata and their windows render explicit unknown metadata rather than guessed applicability.
+A sidecar is accepted or rejected as a whole: missing, corrupt, mismatched, incomplete, contradictory, or legacy-absent sidecars restore no metadata and their windows render explicit unknown metadata rather than guessed applicability. Contradiction includes category or applicability claims that do not agree with the provider-specific source path and window rules below.
 Account applicability cannot carry a subject, and because the current provider slice supplies no established-pool evidence, any established pool in a sidecar is contradictory and rejects that sidecar.
 Live JSON v2 and the sidecar writer share one pre-serialization bounds policy: nonempty metadata strings of at most 512 bytes are retained, longer optional identifier strings are omitted rather than truncated, and a relationship whose required string exceeds the bound falls back to unknown.
 Dropping one over-limit optional identifier does not drop unrelated windows or other valid identifiers.

@@ -107,6 +107,11 @@ func (s *v2FixtureNativeSource) Observe(context.Context, evidence.Request) (evid
 	return s.observation, nil
 }
 
+func (s *v2FixtureNativeSource) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
+	observation, err := s.Observe(ctx, request)
+	return observation, s.binding, true, err
+}
+
 func v2FixtureBinding() cache.Binding {
 	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic-credential-revision", RevisionEvidence: cache.RevisionEvidenceDistinct}
 }

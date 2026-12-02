@@ -301,3 +301,71 @@ func TestExecuteJSONV2_WindowFilterKeepsOnlySelectedMetadata(t *testing.T) {
 		t.Fatalf("filtered windows=%v stdout=%q", windows, stdout.String())
 	}
 }
+
+type restoringCodexSource struct {
+	inner    nativeAdapter
+	authFile string
+}
+
+func (s *restoringCodexSource) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	return s.inner.Observe(ctx, request)
+}
+
+func (s *restoringCodexSource) CacheBinding(ctx context.Context, request evidence.Request) (cache.Binding, error) {
+	return s.inner.CacheBinding(ctx, request)
+}
+
+func (s *restoringCodexSource) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
+	backup := s.authFile + ".original"
+	replaced := s.authFile + ".replaced"
+	if err := os.Rename(s.authFile, backup); err != nil {
+		return evidence.Observation{}, cache.Binding{}, false, err
+	}
+	if err := os.WriteFile(s.authFile, []byte(`{"tokens":{"access_token":"replacement-secret-during-read","account_id":"acct-test"}}`), 0o600); err != nil {
+		_ = os.Rename(backup, s.authFile)
+		return evidence.Observation{}, cache.Binding{}, false, err
+	}
+	defer func() {
+		_ = os.Rename(s.authFile, replaced)
+		_ = os.Rename(backup, s.authFile)
+		_ = os.Remove(replaced)
+	}()
+	observer, ok := s.inner.(bindingObservingAdapter)
+	if !ok {
+		return evidence.Observation{}, cache.Binding{}, false, fmt.Errorf("inner source lacks read-time binding")
+	}
+	return observer.ObserveWithBinding(ctx, request)
+}
+
+func TestExecuteJSONV2_CredentialRestoredAfterReadRemainsUnknownAndUnpersisted(t *testing.T) {
+	now := fixedCLINow()
+	adapter, store, requests, authFile := sourceBindingCodexAdapter(t, now, "synthetic-secret")
+	initial, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter.codex = &restoringCodexSource{inner: adapter.codex, authFile: authFile}
+
+	code, output := sourceBindingOutput(t, adapter, now)
+	if code != 0 || requests.Load() != 1 {
+		t.Fatalf("code=%d requests=%d stdout=%q", code, requests.Load(), output)
+	}
+	envelope := decodeV2Raw(t, output)
+	binding, _ := envelope["observation_metadata"].([]any)[0].(map[string]any)["source_binding"].(map[string]any)
+	if binding["status"] != "unknown" {
+		t.Fatalf("restored source_binding=%v stdout=%q", binding, output)
+	}
+	if _, exists := binding["reference"]; exists {
+		t.Fatalf("restored credential carried reference: %v", binding)
+	}
+	if _, err := os.Stat(store.SnapshotPath(initial)); !os.IsNotExist(err) {
+		t.Fatalf("restored-credential observation persisted under initial binding: %v", err)
+	}
+	current, err := adapter.codex.CacheBinding(t.Context(), evidence.Request{Provider: "codex", Profile: "default"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current != initial {
+		t.Fatalf("test did not restore initial credential revision")
+	}
+}

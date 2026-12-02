@@ -15,8 +15,9 @@ import (
 const maxAuthBytes = 64 << 10
 
 type credentials struct {
-	apiKey  string
-	apiHost string
+	apiKey   string
+	apiHost  string
+	fileInfo os.FileInfo
 }
 
 func resolveAuthFile(explicit string) (string, error) {
@@ -96,7 +97,7 @@ func readCredentials(path string) (credentials, error) {
 	if apiKey == "" {
 		return credentials{}, errors.New("Devin credential file has no API key")
 	}
-	credential := credentials{apiKey: apiKey}
+	credential := credentials{apiKey: apiKey, fileInfo: final}
 	if host := entries["api_server_url"]; host != "" {
 		parsed, err := url.Parse(host)
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {

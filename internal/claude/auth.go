@@ -9,7 +9,10 @@ import (
 	"time"
 )
 
-type credentials struct{ accessToken string }
+type credentials struct {
+	accessToken string
+	fileInfo    os.FileInfo
+}
 
 type authFile struct {
 	OAuth oauthCredentials `json:"claudeAiOauth"`
@@ -59,7 +62,16 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 	if len(body) > maxAuthBytes {
 		return credentials{}, errors.New("Claude authentication file is not a bounded regular file")
 	}
-	return parseCredentials(body, now, "authentication file")
+	final, err := file.Stat()
+	if err != nil || !final.Mode().IsRegular() || !os.SameFile(after, final) || final.Size() != after.Size() || !final.ModTime().Equal(after.ModTime()) {
+		return credentials{}, errors.New("Claude authentication file changed while being read")
+	}
+	parsed, err := parseCredentials(body, now, "authentication file")
+	if err != nil {
+		return credentials{}, err
+	}
+	parsed.fileInfo = final
+	return parsed, nil
 }
 
 func parseCredentials(body []byte, now time.Time, source string) (credentials, error) {

@@ -53,7 +53,7 @@ func validMetadataString(value string) bool {
 	return len(value) <= maxMetadataStringBytes
 }
 
-func validStoredWindowMetadata(item storedWindowMetadata) bool {
+func validStoredWindowMetadata(provider evidence.Provider, item storedWindowMetadata) bool {
 	switch item.Category {
 	case evidence.WindowCategoryRestriction, evidence.WindowCategoryBalance, evidence.WindowCategoryAllowance, evidence.WindowCategoryUsage, evidence.WindowCategoryUnknown:
 	default:
@@ -92,7 +92,9 @@ func validStoredWindowMetadata(item storedWindowMetadata) bool {
 	}
 	switch item.Pool.Status {
 	case evidence.PoolStatusUnknown:
-		return item.Pool.ID == "" && len(item.Pool.JointlyLimits) == 0
+		if item.Pool.ID != "" || len(item.Pool.JointlyLimits) != 0 {
+			return false
+		}
 	case evidence.PoolStatusEstablished:
 		// No provider in the current supported slice supplies established-pool
 		// evidence, so a sidecar cannot substantiate one.
@@ -100,6 +102,8 @@ func validStoredWindowMetadata(item storedWindowMetadata) bool {
 	default:
 		return false
 	}
+	metadata := &evidence.WindowMetadata{SourceIdentifiers: item.SourceIdentifiers, ProviderIdentifier: item.ProviderIdentifier, ProviderIdentifiers: item.ProviderIdentifiers, Category: item.Category, Applicability: item.Applicability, Pool: item.Pool}
+	return evidence.WindowMetadataProvenanceValid(provider, item.ID, metadata)
 }
 
 func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindowMetadata {
@@ -135,7 +139,7 @@ func readWindowMetadataSidecar(snapshotPath string, value record) []storedWindow
 	}
 	seen := make(map[evidence.WindowID]struct{}, len(sidecar.Windows))
 	for _, item := range sidecar.Windows {
-		if item.ID == "" || !validStoredWindowMetadata(item) {
+		if item.ID == "" || !validStoredWindowMetadata(observation.Provider, item) {
 			return nil
 		}
 		if _, exists := ids[item.ID]; !exists {
