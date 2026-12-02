@@ -22,10 +22,15 @@ import (
 
 func sourceBindingCodexAdapter(t *testing.T, now time.Time, token string) (runtimeAdapter, *cache.Store, *atomic.Int32, string) {
 	t.Helper()
+	return sourceBindingCodexAdapterWithResponse(t, now, token, `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000},"secondary_window":{"used_percent":2,"limit_window_seconds":604800}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}}]}`)
+}
+
+func sourceBindingCodexAdapterWithResponse(t *testing.T, now time.Time, token, responseBody string) (runtimeAdapter, *cache.Store, *atomic.Int32, string) {
+	t.Helper()
 	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000},"secondary_window":{"used_percent":2,"limit_window_seconds":604800}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}}]}`))
+		_, _ = w.Write([]byte(responseBody))
 	}))
 	t.Cleanup(server.Close)
 	directory := t.TempDir()
@@ -140,6 +145,60 @@ func assertCodexDualProviderIdentifiers(t *testing.T, windows map[string]any) {
 	if model["provider_identifier"] != "gpt-test" {
 		t.Fatalf("display provider_identifier=%v", model["provider_identifier"])
 	}
+}
+
+func assertCodexAbsentSecondaryMetadata(t *testing.T, label, output string, windows map[string]any) {
+	t.Helper()
+	observed, _ := windows["code_review_five_hour"].(map[string]any)
+	observedApplicability, _ := observed["applicability"].(map[string]any)
+	if observed["category"] != "restriction" || observedApplicability["kind"] != "feature" || observedApplicability["subject"] != "code_review" {
+		t.Fatalf("%s observed code-review metadata=%v stdout=%q", label, observed, output)
+	}
+	placeholder, _ := windows["code_review_weekly"].(map[string]any)
+	placeholderApplicability, _ := placeholder["applicability"].(map[string]any)
+	if placeholderApplicability["kind"] != "unknown" {
+		t.Fatalf("%s absent code-review applicability=%v stdout=%q", label, placeholderApplicability, output)
+	}
+	if subject, exists := placeholderApplicability["subject"]; exists {
+		t.Fatalf("%s absent code-review applicability subject=%v stdout=%q", label, subject, output)
+	}
+	if sources, exists := placeholder["source_identifiers"]; exists {
+		sourceList, _ := sources.([]any)
+		if len(sourceList) != 0 {
+			t.Fatalf("%s absent code-review source identifiers=%v stdout=%q", label, sources, output)
+		}
+	}
+	model, _ := windows["model_gpt-test_window_3600"].(map[string]any)
+	modelApplicability, _ := model["applicability"].(map[string]any)
+	modelSources, _ := model["source_identifiers"].([]any)
+	if model["category"] != "restriction" || modelApplicability["kind"] != "unknown" || len(modelSources) != 1 || modelSources[0] != "additional_rate_limits[0].rate_limit.primary_window" {
+		t.Fatalf("%s model metadata=%v stdout=%q", label, model, output)
+	}
+	assertCodexDualProviderIdentifiers(t, windows)
+}
+
+func TestExecuteJSONV2_CodexAbsentWindowMetadataSurvivesCacheHit(t *testing.T) {
+	now := fixedCLINow()
+	response := `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000},"secondary_window":{"used_percent":2,"limit_window_seconds":604800}},"code_review_rate_limit":{"primary_window":{"used_percent":10,"limit_window_seconds":18000}},"additional_rate_limits":[{"metered_feature":"gpt-test","limit_name":"Test model","rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":3600}}}]}`
+	adapter, _, requests, _ := sourceBindingCodexAdapterWithResponse(t, now, "synthetic-secret", response)
+
+	code, live := sourceBindingOutput(t, adapter, now, "--refresh")
+	if code != 0 || requests.Load() != 1 {
+		t.Fatalf("refresh code=%d requests=%d stdout=%q", code, requests.Load(), live)
+	}
+	liveReference, liveWindows := sourceBindingFacts(t, live)
+	assertCodexAbsentSecondaryMetadata(t, "refresh", live, liveWindows)
+
+	before := requests.Load()
+	code, cached := sourceBindingOutput(t, adapter, now, "--cache=only")
+	if code != 0 || requests.Load() != before {
+		t.Fatalf("cache-only code=%d requests=%d before=%d stdout=%q", code, requests.Load(), before, cached)
+	}
+	cachedReference, cachedWindows := sourceBindingFacts(t, cached)
+	if cachedReference != liveReference {
+		t.Fatalf("cache-only reference %q != refresh reference %q", cachedReference, liveReference)
+	}
+	assertCodexAbsentSecondaryMetadata(t, "cache-only", cached, cachedWindows)
 }
 
 func TestExecuteJSONV2_SourceBindingStableAcrossLiveAndCacheAndDistinctAcrossRevisions(t *testing.T) {

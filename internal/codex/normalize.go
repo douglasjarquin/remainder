@@ -125,7 +125,7 @@ func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix strin
 				id = prefix + fallbacks[1-index]
 			}
 		}
-		windows = append(windows, evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: []evidence.Limit{{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnknown}}}, Metadata: rateMetadata(nil, providerID, applicability, providerIdentifiers...)})
+		windows = append(windows, evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: []evidence.Limit{{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnknown}}}, Metadata: rateMetadata(nil, providerID, evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, providerIdentifiers...)})
 	}
 	return windows, nil
 }
