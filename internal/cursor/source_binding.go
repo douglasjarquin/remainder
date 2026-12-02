@@ -2,14 +2,11 @@ package cursor
 
 import (
 	"context"
-	"crypto/sha256"
-	"fmt"
 	"os"
-	"path/filepath"
-	"syscall"
 
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (cache.Binding, error) {
@@ -21,22 +18,19 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 		if err != nil {
 			return cache.Binding{}, cache.FetchFailure(err)
 		}
-		return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: keychainSourceIdentity.Kind, SourceName: keychainSourceIdentity.Name, CredentialFingerprint: snapshot.fingerprint}, nil
+		return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: keychainSourceIdentity.Kind, SourceName: keychainSourceIdentity.Name, CredentialFingerprint: snapshot.fingerprint, RevisionEvidence: cache.RevisionEvidenceIndistinct}, nil
 	}
 	info, err := inspectAuthFile(a.authFile)
 	if err != nil {
 		return cache.Binding{}, cache.FetchFailure(err)
 	}
-	return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: fileFingerprint(a.authFile, info, "")}, nil
+	return fileBinding(a.authFile, info), nil
+}
+
+func fileBinding(path string, info os.FileInfo) cache.Binding {
+	return cache.Binding{Provider: "cursor", Profile: "default", ResponseBoundary: "usage", SourceKind: fileSourceIdentity.Kind, SourceName: fileSourceIdentity.Name, CredentialFingerprint: filestat.Fingerprint(path, info, ""), RevisionEvidence: cache.RevisionEvidenceDistinct}
 }
 
 func fileFingerprint(path string, info os.FileInfo, identity string) string {
-	value := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(path), info.Size(), info.ModTime().UnixNano(), info.Mode())
-	if identity != "" {
-		value += "\x00" + identity
-	}
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		value += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
-	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
+	return filestat.Fingerprint(path, info, identity)
 }

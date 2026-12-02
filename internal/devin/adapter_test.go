@@ -102,6 +102,15 @@ func TestObserve_fullResponseNormalizesAllWindows(t *testing.T) {
 	assertState(t, credits, "prompt_credits_remaining", evidence.ValueUnlimited)
 	assertState(t, credits, "prompt_credits_used", evidence.ValueNotApplicable)
 	assertState(t, credits, "prompt_credits_limit", evidence.ValueUnlimited)
+	if daily.Metadata == nil || daily.Metadata.Category != evidence.WindowCategoryRestriction || daily.Metadata.Applicability.Kind != evidence.ApplicabilityAccount {
+		t.Fatalf("daily metadata = %+v", daily.Metadata)
+	}
+	if acu.Metadata == nil || acu.Metadata.Category != evidence.WindowCategoryAllowance || acu.Metadata.Applicability.Kind != evidence.ApplicabilityUnknown {
+		t.Fatalf("acu metadata = %+v", acu.Metadata)
+	}
+	if credits.Metadata == nil || credits.Metadata.Category != evidence.WindowCategoryBalance || credits.Metadata.Applicability.Kind != evidence.ApplicabilityUnknown {
+		t.Fatalf("credits metadata = %+v", credits.Metadata)
+	}
 }
 
 func TestObserve_partialAndBoundedCreditWindows(t *testing.T) {

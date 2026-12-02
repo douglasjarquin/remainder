@@ -94,12 +94,68 @@ type Limit struct {
 	Duration *time.Duration `json:"duration,omitempty"`
 }
 
+type WindowCategory string
+
+const (
+	WindowCategoryRestriction WindowCategory = "restriction"
+	WindowCategoryBalance     WindowCategory = "balance"
+	WindowCategoryAllowance   WindowCategory = "allowance"
+	WindowCategoryUsage       WindowCategory = "usage"
+	WindowCategoryUnknown     WindowCategory = "unknown"
+)
+
+type ApplicabilityKind string
+
+const (
+	ApplicabilityAccount ApplicabilityKind = "account"
+	ApplicabilityProduct ApplicabilityKind = "product"
+	ApplicabilityFeature ApplicabilityKind = "feature"
+	ApplicabilityUnknown ApplicabilityKind = "unknown"
+)
+
+type PoolStatus string
+
+const (
+	PoolStatusUnknown     PoolStatus = "unknown"
+	PoolStatusEstablished PoolStatus = "established"
+)
+
+type WindowApplicability struct {
+	Kind    ApplicabilityKind `json:"kind"`
+	Subject string            `json:"subject,omitempty"`
+}
+
+type WindowPool struct {
+	Status        PoolStatus `json:"status"`
+	ID            string     `json:"id,omitempty"`
+	JointlyLimits []WindowID `json:"jointly_limits,omitempty"`
+}
+
+type ProviderIdentifier struct {
+	Field string `json:"field"`
+	Value string `json:"value"`
+}
+
+type WindowMetadata struct {
+	SourceIdentifiers   []string
+	ProviderIdentifier  string
+	ProviderIdentifiers []ProviderIdentifier
+	Category            WindowCategory
+	Applicability       WindowApplicability
+	Pool                WindowPool
+}
+
+type SourceBinding struct {
+	Reference string
+}
+
 type Window struct {
-	ID     WindowID `json:"id"`
-	Scope  Scope    `json:"scope"`
-	Unit   string   `json:"unit"`
-	Limits []Limit  `json:"limits"`
-	Pace   *Pace    `json:"pace,omitempty"`
+	ID       WindowID        `json:"id"`
+	Scope    Scope           `json:"scope"`
+	Unit     string          `json:"unit"`
+	Limits   []Limit         `json:"limits"`
+	Pace     *Pace           `json:"pace,omitempty"`
+	Metadata *WindowMetadata `json:"-"`
 }
 
 type Failure struct {
@@ -114,6 +170,7 @@ type Observation struct {
 	Profile       Profile         `json:"profile"`
 	Account       AccountIdentity `json:"account"`
 	Source        SourceIdentity  `json:"source"`
+	SourceBinding SourceBinding   `json:"-"`
 	ObservedAt    time.Time       `json:"observed_at"`
 	SourceAt      *time.Time      `json:"source_at,omitempty"`
 	Freshness     Freshness       `json:"freshness"`

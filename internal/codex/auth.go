@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const maxAuthBytes = 1 << 20
@@ -15,6 +17,7 @@ const maxAuthBytes = 1 << 20
 type credentials struct {
 	accessToken string
 	accountID   string
+	fileInfo    os.FileInfo
 }
 
 type authFile struct {
@@ -46,9 +49,17 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 		return credentials{}, errors.New("Codex authentication file cannot be read")
 	}
 	defer file.Close()
+	opened, err := file.Stat()
+	if err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+		return credentials{}, errors.New("Codex authentication file changed while being opened")
+	}
 	var raw authFile
 	if err := json.UnmarshalRead(io.LimitReader(file, maxAuthBytes+1), &raw); err != nil {
 		return credentials{}, errors.New("Codex authentication file is malformed")
+	}
+	final, err := file.Stat()
+	if err != nil || !final.Mode().IsRegular() || !filestat.SameRevision(opened, final) {
+		return credentials{}, errors.New("Codex authentication file changed while being read")
 	}
 	token := raw.Tokens.AccessTokenSnake
 	if token == "" {
@@ -76,7 +87,7 @@ func readCredentials(path string, now time.Time) (credentials, error) {
 	if accessClaims.ExpiresAt != 0 && accessClaims.ExpiresAt <= now.Unix() {
 		return credentials{}, errors.New("Codex OAuth access token is expired")
 	}
-	return credentials{accessToken: token, accountID: accountID}, nil
+	return credentials{accessToken: token, accountID: accountID, fileInfo: final}, nil
 }
 
 type tokenClaims struct {

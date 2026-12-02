@@ -21,24 +21,28 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 		return evidence.Observation{}, &cache.FetchError{Kind: cache.FailureAccountMismatch, Err: errors.New("Codex quota response account does not match the credential")}
 	}
 	base := raw.RateLimit
+	baseSource := "rate_limit"
 	if base == nil {
 		base = raw.RateLimits
+		baseSource = "rateLimits"
 	}
 	if base == nil {
 		base = raw.RateLimitsSnake
+		baseSource = "rate_limits"
 	}
 	if base == nil {
 		return evidence.Observation{}, errors.New("Codex quota response schema has no base rate limit")
 	}
-	windows, err := appendRateWindows(nil, base, "", evidence.ScopeAccount, now)
+	unknownApplicability := evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}
+	windows, err := appendRateWindows(nil, base, "", evidence.ScopeAccount, now, baseSource, "", unknownApplicability)
 	if err != nil {
 		return evidence.Observation{}, err
 	}
-	windows, err = appendRateWindows(windows, raw.CodeReviewRateLimit, "code_review_", evidence.Scope("code_review"), now)
+	windows, err = appendRateWindows(windows, raw.CodeReviewRateLimit, "code_review_", evidence.Scope("code_review"), now, "code_review_rate_limit", "code_review", evidence.WindowApplicability{Kind: evidence.ApplicabilityFeature, Subject: "code_review"})
 	if err != nil {
 		return evidence.Observation{}, err
 	}
-	for _, additional := range raw.AdditionalRateLimits {
+	for additionalIndex, additional := range raw.AdditionalRateLimits {
 		id := additional.MeteredFeature
 		if id == "" {
 			id = additional.LimitName
@@ -46,7 +50,14 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 		if id == "" || additional.RateLimit == nil {
 			return evidence.Observation{}, errors.New("Codex quota response has malformed additional limit")
 		}
-		windows, err = appendRateWindows(windows, additional.RateLimit, "model_"+safeID(id)+"_", evidence.ScopeModel, now)
+		providerIdentifiers := make([]evidence.ProviderIdentifier, 0, 2)
+		if additional.MeteredFeature != "" {
+			providerIdentifiers = append(providerIdentifiers, evidence.ProviderIdentifier{Field: "metered_feature", Value: additional.MeteredFeature})
+		}
+		if additional.LimitName != "" {
+			providerIdentifiers = append(providerIdentifiers, evidence.ProviderIdentifier{Field: "limit_name", Value: additional.LimitName})
+		}
+		windows, err = appendRateWindows(windows, additional.RateLimit, "model_"+safeID(id)+"_", evidence.ScopeModel, now, fmt.Sprintf("additional_rate_limits[%d].rate_limit", additionalIndex), id, evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, providerIdentifiers...)
 		if err != nil {
 			return evidence.Observation{}, err
 		}
@@ -61,7 +72,7 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 				return evidence.Observation{}, errors.New("Codex credits value is invalid")
 			}
 		}
-		windows = append(windows, evidence.Window{ID: "credits", Scope: evidence.ScopeAccount, Unit: "credits", Limits: []evidence.Limit{{ID: "credits_remaining", Field: evidence.FieldRemaining, Value: value}}})
+		windows = append(windows, evidence.Window{ID: "credits", Scope: evidence.ScopeAccount, Unit: "credits", Limits: []evidence.Limit{{ID: "credits_remaining", Field: evidence.FieldRemaining, Value: value}}, Metadata: &evidence.WindowMetadata{SourceIdentifiers: []string{"credits"}, Category: evidence.WindowCategoryBalance, Applicability: evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}})
 	}
 	binding := evidence.IdentityHistorical
 	if accountID == selectedAccount {
@@ -74,17 +85,21 @@ func normalize(raw usageResponse, selectedAccount string, now time.Time) (eviden
 	return observation, nil
 }
 
-func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix string, scope evidence.Scope, now time.Time) ([]evidence.Window, error) {
+func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix string, scope evidence.Scope, now time.Time, source, providerID string, applicability evidence.WindowApplicability, providerIdentifiers ...evidence.ProviderIdentifier) ([]evidence.Window, error) {
 	if limit == nil {
 		return windows, nil
 	}
 	primary := limit.PrimaryWindow
+	primaryField := "primary_window"
 	if primary == nil {
 		primary = limit.Primary
+		primaryField = "primary"
 	}
 	secondary := limit.SecondaryWindow
+	secondaryField := "secondary_window"
 	if secondary == nil {
 		secondary = limit.Secondary
+		secondaryField = "secondary"
 	}
 	rawWindows := [2]*usageWindow{primary, secondary}
 	fallbacks := [2]string{"five_hour", "weekly"}
@@ -93,7 +108,7 @@ func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix strin
 		if window == nil {
 			continue
 		}
-		value, err := normalizeWindow(window, prefix, fallbacks[index], scope, now)
+		value, err := normalizeWindow(window, prefix, fallbacks[index], scope, now, source+"."+[]string{primaryField, secondaryField}[index], providerID, applicability, providerIdentifiers...)
 		if err != nil {
 			return nil, err
 		}
@@ -110,12 +125,12 @@ func appendRateWindows(windows []evidence.Window, limit *rateLimit, prefix strin
 				id = prefix + fallbacks[1-index]
 			}
 		}
-		windows = append(windows, evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: []evidence.Limit{{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnknown}}}})
+		windows = append(windows, evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: []evidence.Limit{{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnknown}}}, Metadata: rateMetadata(nil, providerID, evidence.WindowApplicability{Kind: evidence.ApplicabilityUnknown}, providerIdentifiers...)})
 	}
 	return windows, nil
 }
 
-func normalizeWindow(raw *usageWindow, prefix, fallback string, scope evidence.Scope, now time.Time) (evidence.Window, error) {
+func normalizeWindow(raw *usageWindow, prefix, fallback string, scope evidence.Scope, now time.Time, source, providerID string, applicability evidence.WindowApplicability, providerIdentifiers ...evidence.ProviderIdentifier) (evidence.Window, error) {
 	used := raw.UsedPercent
 	if used == nil {
 		used = raw.UsedPercentCamel
@@ -155,7 +170,7 @@ func normalizeWindow(raw *usageWindow, prefix, fallback string, scope evidence.S
 	if !reset.IsZero() {
 		limits = append(limits, evidence.Limit{ID: id + "_reset", Field: evidence.FieldReset, Value: evidence.Value{State: evidence.ValueUnknown}, ResetAt: &reset})
 	}
-	return evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: limits}, nil
+	return evidence.Window{ID: evidence.WindowID(id), Scope: scope, Unit: "percent", Limits: limits, Metadata: rateMetadata([]string{source}, providerID, applicability, providerIdentifiers...)}, nil
 }
 
 func resetTime(raw *usageWindow, now time.Time) (time.Time, error) {
@@ -197,4 +212,8 @@ func safeID(value string) string {
 		}
 	}
 	return result.String()
+}
+
+func rateMetadata(sourceIdentifiers []string, providerID string, applicability evidence.WindowApplicability, providerIdentifiers ...evidence.ProviderIdentifier) *evidence.WindowMetadata {
+	return &evidence.WindowMetadata{SourceIdentifiers: sourceIdentifiers, ProviderIdentifier: providerID, ProviderIdentifiers: providerIdentifiers, Category: evidence.WindowCategoryRestriction, Applicability: applicability, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
 }

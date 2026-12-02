@@ -43,6 +43,12 @@ Unrelated daily, weekly, ACU, and credit evidence in the same response is preser
 A negative `used` value is unknown, and a bounded allowance with an unreported used value marks the observation partial.
 The cache binding's response boundary is `user_status_v3`, so cached observations normalized under the earlier any-negative-is-unlimited interpretation or the lossy decimal conversion in `user_status_v2` are never served after upgrade; those older files are left in place, not deleted.
 No credit pool is combined with the percentage quota windows.
+JSON v2 metadata preserves the exact `userStatus.planStatus` field paths for these families.
+Daily and weekly percentage restrictions are account-applicable; ACU and credit families keep unknown applicability when the response does not prove which SWE invocation or product consumes them.
+Their pool status remains unknown, and identical credit units are not evidence of a shared spendable pool.
+A cache metadata sidecar cannot override that boundary; an established-pool claim or account applicability on ACU or a credit family is contradictory and rejects the whole sidecar. JSON v2 source references are derived only when the revision captured from the already-open credential file used by collection exactly matches the cache binding.
+File-backed revision evidence is the metadata-only tuple `path, size, mtime, ctime, mode, dev, ino`; cache hits do not read or hash credential contents.
+Its residual boundary is the filesystem POSIX stat timestamp granularity, so two metadata writes inside one tick can remain indistinguishable.
 
 ## Scenarios
 

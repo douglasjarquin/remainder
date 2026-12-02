@@ -51,7 +51,10 @@ The read is `/usr/bin/security find-generic-password -a <account> -w -s "Claude 
 The Keychain item's JSON payload is the same `claudeAiOauth` shape as .credentials.json and is normalized identically.
 The flag authorizes a Keychain read for this invocation and may cause macOS to prompt for approval; there is no persistent consent marker.
 Help, cached-only reads, and eligible cache hits never invoke the helper, even when the flag is supplied.
-The file route and the Keychain route are bound to distinct cache-namespace source identities (`native_file_http`/`claude_credentials_json` and `native_keychain_http`/`claude_keychain`), so cache entries from one route never collide with the other.
+The file route and the Keychain route are bound to distinct cache-namespace source identities (`native_file_http`/`claude_credentials_json` and `native_keychain_http`/`claude_keychain`), so cache entries from one route never collide with the other. For the file route, JSON v2 source references are derived only when the revision captured from the already-open credential file used by collection exactly matches the cache binding.
+File-backed revision evidence is the metadata-only tuple `path, size, mtime, ctime, mode, dev, ino`; cache hits do not read or hash credential contents.
+Its residual boundary is the filesystem POSIX stat timestamp granularity, so two metadata writes inside one tick can remain indistinguishable.
+The Keychain namespace is keyed by the fixed item labels and current macOS username, so it cannot distinguish a Keychain-only credential rotation or resulting profile-account change; JSON v2 therefore reports an unknown source binding for live and cached Keychain observations rather than treating that namespace as credential-revision evidence.
 There is no login, refresh, or token write on either route.
 
 **Native canary status: not yet verified here.** This dev host is Linux and cannot access a macOS Keychain; the fallback above has controlled file, process, and adapter fixtures only (see `claude-keychain` below). A native canary of `remainder value --provider claude --profile default --window weekly --scope account --field remaining --allow-keychain-prompt` against a real macOS Keychain with no .credentials.json present still needs a real Mac.

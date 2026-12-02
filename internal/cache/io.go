@@ -91,7 +91,54 @@ func readRecord(path, wantBinding string) loadedRecord {
 	if value.BindingHash != wantBinding || !validGeneration || !validObservation || !validFailure || !validRevocation || !validAttempt || !validRetry {
 		return loadedRecord{state: recordCorrupt}
 	}
-	return loadedRecord{state: recordSupported, record: value, supplementalFailures: readSupplementalSidecar(path, value)}
+	return loadedRecord{state: recordSupported, record: value, supplementalFailures: readSupplementalSidecar(path, value), windowMetadata: readWindowMetadataSidecar(path, value), sourceBindingVerified: readSourceBindingSidecar(path, value)}
+}
+
+func sourceBindingSidecarPath(snapshotPath string) string {
+	return filepath.Join(filepath.Dir(snapshotPath), "source-binding.json")
+}
+
+func readSourceBindingSidecar(snapshotPath string, value record) bool {
+	if value.Generation == "" || value.Observation == nil {
+		return false
+	}
+	path := sourceBindingSidecarPath(snapshotPath)
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxRecordBytes || info.Mode().Perm()&0o077 != 0 {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, maxRecordBytes+1))
+	if err != nil || len(data) > maxRecordBytes {
+		return false
+	}
+	var sidecar sourceBindingSidecar
+	if err := json.Unmarshal(data, &sidecar, json.RejectUnknownMembers(true), json.WithUnmarshalers(durationUnmarshalers)); err != nil {
+		return false
+	}
+	observation := value.Observation
+	return sidecar.SchemaVersion == recordVersion && sidecar.BindingHash == value.BindingHash && sidecar.Generation == value.Generation && sidecar.Provider == observation.Provider && sidecar.Profile == observation.Profile && sidecar.ObservedAt.Equal(observation.ObservedAt)
+}
+
+func writeSourceBindingSidecar(snapshotPath string, value record, verified bool) error {
+	path := sourceBindingSidecarPath(snapshotPath)
+	if !verified || value.Observation == nil {
+		err := os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	sidecar := sourceBindingSidecar{SchemaVersion: recordVersion, BindingHash: value.BindingHash, Generation: value.Generation, Provider: value.Observation.Provider, Profile: value.Observation.Profile, ObservedAt: value.Observation.ObservedAt}
+	data, err := json.Marshal(sidecar, json.Deterministic(true), json.WithMarshalers(durationMarshalers))
+	if err != nil {
+		return err
+	}
+	return writeAtomic0600(path, data, "source binding sidecar")
 }
 
 func supplementalSidecarPath(snapshotPath string) string {

@@ -59,6 +59,42 @@ Machine consumers should use stdout diagnostics rather than scraping stderr.
 
 The observation records last-observed account identity separately from freshness and credential binding.
 
+## JSON v2 source context metadata
+
+When observations are present, the envelope adds `observation_metadata`, an array aligned by index with `observations`.
+Each entry repeats `provider`, `profile`, and `observed_at`, then adds `source_binding` and `windows`.
+The embedded v1 observations remain authoritative for timestamps, units, values, windows, account identity, freshness, and outcome; consumers must not treat metadata as a replacement observation schema.
+
+`source_binding.status` is `established` only when the cache binding is revision-distinct and the credential revision captured from the same already-open file used for a fresh credential read exactly matches the selected cache binding.
+Its `reference` is an opaque `sbv1_` value whose only supported comparisons are equality and inequality.
+The same selected context produces the same reference on live and cache-hit paths.
+A different selected source or credential revision produces a distinct reference, while `unknown` means no reference is available.
+A file-backed credential revision fingerprint is metadata-only: `path, size, mtime, ctime, mode, dev, ino`.
+Eligible cache hits inspect those fields and never read credential contents or hash them.
+The kernel-maintained `ctime` cannot be restored with the user-controlled `mtime`, so a same-size rewrite followed by `mtime` restoration is a different revision when the filesystem records the change.
+The residual boundary is the filesystem's POSIX stat timestamp granularity: two metadata writes inside one granularity tick can remain indistinguishable, and cache hits deliberately do not perform content hashing or credential-content reads to resolve that residue.
+Including `ctime` is an intentional cache-namespace upgrade boundary.
+File-backed entries written by pre-`ctime` binaries remain under the old pre-`ctime` namespace key, so upgrading starts cold for those providers: `--cache=only` reports unavailable and exits 1 until a normal refresh succeeds.
+That refresh fetches through current policy and writes a new `ctime`-bound snapshot plus `source-binding.json`.
+A legacy or pre-verification snapshot already under the current namespace key that lacks a valid `source-binding.json` remains servable under existing cache policy, with `source_binding.status` `unknown`.
+File-backed read-time verification compares the revision metadata of the file actually opened and read.
+When a different stable credential is opened after the initial binding, such as a directory or path swap before the open including an A→B→A swap, the fresh observation remains available with `unknown` binding and is not cached under the old binding.
+When in-place modification is detected during the Codex credential read, the read fails before any HTTP request.
+An already-open descriptor cannot observe a later atomic directory rename; it still reads original file A, so the completed response accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+Cache entries written before the read-time verification sidecar existed render `unknown` binding until refreshed.
+Claude and Cursor macOS Keychain bindings do not distinguish Keychain-only credential revisions, so those routes report `unknown` on both live and cached observations.
+The reference is not a provider account ID, does not prove remote account ownership, and is not safe to use as a cache key, credential fingerprint, secret, or cross-machine identity.
+It intentionally changes when the underlying local binding inputs change; consumers must not parse it or expect stability across Remainder versions beyond the documented `sbv1` semantics.
+
+The `windows` object is keyed by existing selected window IDs.
+Every entry explicitly reports `category`, `applicability`, and `pool`, with `unknown` preserved when evidence is missing.
+`provider_identifiers` retains raw provider identifier field/value pairs, including Codex `metered_feature` and `limit_name` when both exist.
+Metadata strings over 512 bytes are omitted before live or cached serialization rather than truncated; unrelated windows and valid identifiers remain.
+`applicability.execution` is currently always `unknown`; operator or template mappings are consumer-owned facts and must remain separate from provider-proven metadata.
+`pool.status` `established` is emitted only for evidence-backed shared-pool or jointly limiting relationships; the current provider slice does not establish one.
+Detailed provider evidence and conservative cache-sidecar behavior are defined in [Providers and formats](providers.md#source-binding-and-window-metadata).
+Versioned examples include `json-v2-source-context.json` for a live/cache metadata round trip and `json-v2-legacy-metadata.json` for an old cache record whose facts remain unknown.
+
 ## All providers
 
 Use `--all` to read the fixed default Codex, Claude, Grok, and Devin contexts concurrently, followed by Cursor on Linux and macOS.

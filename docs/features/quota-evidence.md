@@ -13,7 +13,7 @@ Status: implemented for deterministic fixtures, unavailable behavior, controlled
 - `internal/evidence/evidence.go`, `internal/evidence/parse.go`, `internal/evidence/render.go`, and `internal/evidence/select.go` own the typed observation, parsing, projections, and exact selection.
 - `internal/evidence/pace.go` derives per-window pace from one observation and a caller-supplied evaluation clock.
 - `internal/codex/adapter.go`, `internal/codex/auth.go`, `internal/codex/source.go`, and `internal/codex/normalize.go` own the selected native source, bounded I/O, source schema, and normalization.
-- `internal/cache/` owns versioned complete observations, source/auth metadata bindings, stable kernel locking, eligibility, and atomic replacement.
+- `internal/cache/` owns versioned complete observations, source/auth metadata bindings, stable kernel locking, eligibility, atomic replacement, and whole-sidecar rejection of provider/window/source-path metadata contradictions. File-backed JSON v2 source references require read-time revision evidence from the already-open credential file to match the selected cache binding exactly.
 
 ## Scenarios
 
@@ -69,6 +69,11 @@ Help, version, and validation perform no credential, provider, cache, network, t
 An eligible cache hit reads only the selected auth file metadata and the bounded cache record.
 It retains the provider observation time and labels identity as historical because metadata does not prove the current login.
 
+A file-backed credential revision fingerprint is metadata-only: `path, size, mtime, ctime, mode, dev, ino`.
+Eligible cache hits inspect those fields and never read credential contents or hash them.
+The kernel-maintained `ctime` cannot be restored with the user-controlled `mtime`, so a same-size rewrite followed by `mtime` restoration is a different revision when the filesystem records the change.
+The residual boundary is the filesystem's POSIX stat timestamp granularity: two metadata writes inside one granularity tick can remain indistinguishable, and cache hits deliberately do not perform content hashing or credential-content reads to resolve that residue.
+
 An uncached Codex/default request reads only the selected auth file and performs one bounded read-only usage operation.
 
 Pace is calculated independently for each applicable percentage window.
@@ -80,6 +85,20 @@ This matches [quota-axi's formula and status meanings at pinned revision `d31902
 Account, model, short-window, unknown, zero, and unlimited constraints remain separate.
 No minimum is selected across incomparable units or pools, and credits are not added to included allowance.
 
+JSON v2 adds index-aligned source-binding and window metadata outside the strict v1 observation.
+The opaque local source reference distinguishes the selected source/credential revision without exposing a token, credential path, internal fingerprint, or cache key, and it is not account or subscription identity.
+For a file-backed source, read-time verification compares the revision metadata of the file actually opened and read.
+A different stable credential opened after initial binding is returned as a fresh observation with unknown binding and is not persisted under the old namespace.
+In-place modification detected during the Codex credential read fails that read before any HTTP request.
+An atomic directory rename after the descriptor was opened does not change the original file A read through that descriptor, so the completed response accurately identifies the credential revision that authenticated the request, and a later invocation observes the new revision.
+Keychain-backed Claude and Cursor routes report unknown binding because their existing namespace evidence cannot distinguish Keychain-only rotation.
+Legacy cache entries written before read-time verification sidecars existed render `unknown` source binding until a successful refresh writes a new verified generation.
+Including `ctime` in the file-backed fingerprint is an intentional cache-namespace upgrade boundary: pre-`ctime` entries remain under the old namespace key, so upgrading starts cold for file-backed providers; `--cache=only` reports unavailable and exits 1 until a normal refresh fetches successfully and writes a new `ctime`-bound snapshot plus `source-binding.json`.
+A legacy or pre-verification snapshot already under the current namespace key that lacks a valid `source-binding.json` remains servable under existing cache policy with `source_binding.status` `unknown`.
+Codex `code_review_rate_limit` metadata is feature applicability to code review only; additional raw `metered_feature`/`limit_name` identifiers are preserved as field/value pairs separately from sanitized window IDs with unknown execution applicability.
+Metadata strings are bounded at 512 bytes before live and cache serialization; over-limit optional identifiers are omitted, not truncated, without discarding unrelated windows.
+Consumers must keep operator-declared template relationships outside Remainder and must not treat provider product labels or identical units as joint spendable pools.
+
 ## Gotchas and manual gaps
 
 The observation records last-observed account identity separately from freshness and binding.
@@ -90,7 +109,7 @@ Cached evidence does not prove current login or an unobserved remote revocation.
 An observed 401/403 or account mismatch blocks stale fallback until a successful refresh replaces the record or the source binding changes.
 
 The cache root is `os.UserCacheDir()/remainder/v1/<binding-hash>/`.
-Directories use mode `0700`, records and the never-unlinked stable lock use `0600`, records are bounded, and replacement uses a synced same-directory temporary file plus atomic rename.
+Directories use mode `0700`, records, additive metadata sidecars, and the never-unlinked stable lock use `0600`, records are bounded, and replacement uses a synced same-directory temporary file plus atomic rename.
 Credential values, raw auth payloads, and absolute auth paths are not serialized.
 
 A consumer presentation cache adds to the age of Remainder's original observation.

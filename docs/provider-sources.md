@@ -47,6 +47,18 @@ The evidence tests use deterministic observations and local response values.
 They prove parsing, normalization, rendering, selection, freshness, account binding, and exit semantics only.
 They do not access credentials, Keychain items, SQLite databases, cookies, provider endpoints, or network services.
 
+## JSON v2 metadata evidence
+
+The applicability assertions exposed by the versioned result are limited to these source facts. Cache restoration applies the same provider, window, source-path, category, and applicability agreement rules and rejects the entire metadata sidecar when any entry contradicts them.
+
+- Codex: the pinned collector separately names `code_review_rate_limit` and its code-review windows at [lines 393-401](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts#L393-L401), while `additional_rate_limits` are described as model-or-feature extras keyed by `metered_feature`/`limit_name` at [lines 476-495](https://github.com/kunchenguid/quota-axi/blob/d3190237588cdf51046b27a346ff2e834855bf37/src/providers/codex.ts#L476-L495).
+  Remainder therefore treats only the literal code-review container as feature applicability; additional raw identifiers remain unassigned to a model or execution.
+- Grok: the pinned collector records the numeric product labels at [lines 62-70](https://github.com/kunchenguid/quota-axi/blob/a19268827220e12e173067d11703e6ee36d5d88f/src/providers/grok.ts#L62-L70) and reads the shared percentage from wire field 1, product entries from wire field 7 with their numeric kind at field 1, and prepaid credits from wire field 12 at [lines 861-899](https://github.com/kunchenguid/quota-axi/blob/a19268827220e12e173067d11703e6ee36d5d88f/src/providers/grok.ts#L861-L899).
+  Those facts establish only the pinned known provider product kinds, not the native CLI or model that consumes them; unspecified or unfamiliar numeric kinds remain applicability-unknown, and no shared-pool or joint-limiting relationship is established.
+  Because this provider slice establishes no pool, cache restoration rejects any sidecar claiming one rather than letting contradictory metadata override the live evidence boundary.
+- Devin: the controlled and native `GetUserStatus` observations use the `userStatus.planStatus` field names recorded in [Devin file collection](features/devin.md).
+  That evidence supports account applicability for the documented daily and weekly quota windows, but it does not establish which SWE invocation or product consumes ACU or the credit families.
+
 ## Actual observations and release gate
 
 One authorized external Codex feasibility canary was observed twice through pinned `quota-axi@0.1.37` using the selected existing context and `--no-credential-refresh`.

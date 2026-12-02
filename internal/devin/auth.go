@@ -2,7 +2,6 @@ package devin
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net/url"
 	"os"
@@ -10,13 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const maxAuthBytes = 64 << 10
 
 type credentials struct {
-	apiKey  string
-	apiHost string
+	apiKey   string
+	apiHost  string
+	fileInfo os.FileInfo
 }
 
 func resolveAuthFile(explicit string) (string, error) {
@@ -85,7 +87,7 @@ func readCredentials(path string) (credentials, error) {
 		return credentials{}, errors.New("Devin credential file cannot be read")
 	}
 	final, err := file.Stat()
-	if err != nil || !os.SameFile(before, final) || !final.Mode().IsRegular() || final.Size() != int64(len(body)) || final.Size() > maxAuthBytes || !final.ModTime().Equal(before.ModTime()) {
+	if err != nil || !filestat.SameRevision(before, final) || !final.Mode().IsRegular() || final.Size() != int64(len(body)) || final.Size() > maxAuthBytes {
 		return credentials{}, errors.New("Devin credential file changed while being read")
 	}
 	entries, err := parseCredentials(body)
@@ -96,7 +98,7 @@ func readCredentials(path string) (credentials, error) {
 	if apiKey == "" {
 		return credentials{}, errors.New("Devin credential file has no API key")
 	}
-	credential := credentials{apiKey: apiKey}
+	credential := credentials{apiKey: apiKey, fileInfo: final}
 	if host := entries["api_server_url"]; host != "" {
 		parsed, err := url.Parse(host)
 		if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
@@ -180,9 +182,5 @@ func quotedString(raw string) (string, string, bool) {
 }
 
 func authIdentity(path string, info os.FileInfo) string {
-	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(path), info.Size(), info.ModTime().UnixNano(), info.Mode())
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
-	}
-	return identity
+	return filestat.RevisionIdentity(path, info, "")
 }

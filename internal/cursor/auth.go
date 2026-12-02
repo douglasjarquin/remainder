@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const maxAuthBytes = 1 << 20
@@ -69,23 +71,23 @@ func inspectOwnedRegularFile(path, description string) (os.FileInfo, error) {
 	return info, nil
 }
 
-func readAccessToken(path string, now time.Time) (string, error) {
-	body, _, err := readOwnedRegularFile(path, "Cursor CLI authentication file")
+func readAccessToken(path string, now time.Time) (string, os.FileInfo, error) {
+	body, info, err := readOwnedRegularFile(path, "Cursor CLI authentication file")
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	var raw authFile
 	if err := json.Unmarshal(body, &raw); err != nil {
-		return "", fmt.Errorf("%w: Cursor CLI authentication file is malformed", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI authentication file is malformed", ErrInvalidAuth)
 	}
 	token := strings.TrimSpace(raw.AccessToken)
 	if token == "" {
-		return "", fmt.Errorf("%w: Cursor CLI authentication file lacks a nonempty accessToken", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI authentication file lacks a nonempty accessToken", ErrInvalidAuth)
 	}
 	if expiredJWT(token, now) {
-		return "", fmt.Errorf("%w: Cursor CLI access token is expired", ErrInvalidAuth)
+		return "", nil, fmt.Errorf("%w: Cursor CLI access token is expired", ErrInvalidAuth)
 	}
-	return token, nil
+	return token, info, nil
 }
 
 func readOwnedRegularFile(path, description string) ([]byte, os.FileInfo, error) {
@@ -129,9 +131,7 @@ func authFileOwnedBy(info os.FileInfo, uid int) bool {
 func authFileSameMetadata(before, after os.FileInfo, uid int) bool {
 	return after.Mode().IsRegular() &&
 		authFileOwnedBy(after, uid) &&
-		os.SameFile(before, after) &&
-		after.Size() == before.Size() &&
-		after.ModTime().Equal(before.ModTime())
+		filestat.SameRevision(before, after)
 }
 
 func authFileStable(before, after os.FileInfo, bytesRead, uid int) bool {

@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"crypto/sha256"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -10,11 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 const (
@@ -93,42 +92,46 @@ func (a Adapter) CacheBinding(ctx context.Context, request evidence.Request) (ca
 	if !info.Mode().IsRegular() || info.Size() > maxAuthBytes {
 		return cache.Binding{}, cache.FetchFailure(errors.New("Codex authentication file is not a bounded regular file"))
 	}
-	identity := fmt.Sprintf("%s\x00%d\x00%d\x00%d", filepath.Clean(a.authFile), info.Size(), info.ModTime().UnixNano(), info.Mode())
-	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		identity += fmt.Sprintf("\x00%d\x00%d", stat.Dev, stat.Ino)
-	}
-	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(identity)))
-	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: sourceIdentity.Kind, SourceName: sourceIdentity.Name, CredentialFingerprint: fingerprint}, nil
+	return fileBinding(a.authFile, info), nil
+}
+
+func fileBinding(path string, info os.FileInfo) cache.Binding {
+	return cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: sourceIdentity.Kind, SourceName: sourceIdentity.Name, CredentialFingerprint: filestat.Fingerprint(path, info, ""), RevisionEvidence: cache.RevisionEvidenceDistinct}
 }
 
 func (a Adapter) Observe(ctx context.Context, request evidence.Request) (evidence.Observation, error) {
+	observation, _, _, err := a.ObserveWithBinding(ctx, request)
+	return observation, err
+}
+
+func (a Adapter) ObserveWithBinding(ctx context.Context, request evidence.Request) (evidence.Observation, cache.Binding, bool, error) {
 	if request.Provider != "codex" || request.Profile != "default" || request.All {
-		return evidence.Observation{}, fmt.Errorf("%w: Codex native source requires --provider codex --profile default", evidence.ErrInvalidSelection)
+		return evidence.Observation{}, cache.Binding{}, false, fmt.Errorf("%w: Codex native source requires --provider codex --profile default", evidence.ErrInvalidSelection)
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.timeout)
 	defer cancel()
 	credentials, err := readCredentials(a.authFile, a.now())
 	if err != nil {
-		return evidence.Observation{}, cache.FetchFailure(err)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 	}
 	if request.Account != "" && request.Account != credentials.accountID {
-		return evidence.Observation{}, evidence.ErrWrongAccount
+		return evidence.Observation{}, cache.Binding{}, false, evidence.ErrWrongAccount
 	}
 	var lastError error
 	for _, endpoint := range a.endpoints {
 		observation, retry, err := a.fetch(ctx, endpoint, credentials)
 		if err == nil {
-			return observation, nil
+			return observation, fileBinding(a.authFile, credentials.fileInfo), true, nil
 		}
 		lastError = err
 		if !retry {
-			return evidence.Observation{}, cache.FetchFailure(err)
+			return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(err)
 		}
 	}
 	if lastError != nil {
-		return evidence.Observation{}, cache.FetchFailure(lastError)
+		return evidence.Observation{}, cache.Binding{}, false, cache.FetchFailure(lastError)
 	}
-	return evidence.Observation{}, errors.New("Codex quota source is unavailable")
+	return evidence.Observation{}, cache.Binding{}, false, errors.New("Codex quota source is unavailable")
 }
 
 func (a Adapter) fetch(ctx context.Context, endpoint string, credentials credentials) (evidence.Observation, bool, error) {

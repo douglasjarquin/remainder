@@ -119,6 +119,23 @@ func TestAdapterDarwinFilePresent_prefersFileOverKeychain(t *testing.T) {
 	}
 }
 
+func TestAdapterMacKeychainCacheBinding_doesNotClaimCredentialRevisionEvidence(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing", ".credentials.json")
+	adapter := New(Options{AuthFile: missing, goos: "darwin", KeychainReader: func(context.Context) ([]byte, error) {
+		return []byte(`{"claudeAiOauth":{"accessToken":"first","expiresAt":1788973200000}}`), nil
+	}})
+
+	first, err := adapter.CacheBinding(t.Context(), evidence.Request{Provider: "claude", Profile: "default"})
+	adapter.keychainReader = func(context.Context) ([]byte, error) {
+		return []byte(`{"claudeAiOauth":{"accessToken":"rotated","expiresAt":1788973200000}}`), nil
+	}
+	second, secondErr := adapter.CacheBinding(t.Context(), evidence.Request{Provider: "claude", Profile: "default"})
+
+	if err != nil || secondErr != nil || first != second || first.RevisionEvidence != cache.RevisionEvidenceIndistinct {
+		t.Fatalf("bindings=%+v/%+v errors=%v/%v", first, second, err, secondErr)
+	}
+}
+
 func TestAdapterMacKeychainFailures_areBoundedAndRedacted(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing", ".credentials.json")
 	tests := []struct {

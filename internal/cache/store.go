@@ -53,7 +53,7 @@ func (s *Store) Put(ctx context.Context, binding Binding, observation evidence.O
 		return "", err
 	}
 	defer lock.Close()
-	return s.putLocked(binding, observation, readRecord(s.SnapshotPath(binding), bindingHash(binding)))
+	return s.putLocked(binding, observation, readRecord(s.SnapshotPath(binding), bindingHash(binding)), false)
 }
 
 func (s *Store) Resolve(ctx context.Context, binding Binding, expectedAccount string, policy Policy, fetch func(context.Context) FetchResult) (Result, error) {
@@ -104,7 +104,10 @@ func (s *Store) Resolve(ctx context.Context, binding Binding, expectedAccount st
 	if err := validateObservation(binding, expectedAccount, fetched.Observation); err != nil {
 		return Result{}, err
 	}
-	generation, err := s.putLocked(binding, fetched.Observation, current)
+	if fetched.SkipPersist {
+		return Result{Observation: fetched.Observation}, nil
+	}
+	generation, err := s.putLocked(binding, fetched.Observation, current, fetched.SourceBindingVerified)
 	if err != nil {
 		return Result{Observation: fetched.Observation, Warning: WarningStorageUnavailable, CacheError: err}, nil
 	}
@@ -125,7 +128,7 @@ func (s *Store) prepare(binding Binding) (string, error) {
 	return directory, nil
 }
 
-func (s *Store) putLocked(binding Binding, observation evidence.Observation, existing loadedRecord) (string, error) {
+func (s *Store) putLocked(binding Binding, observation evidence.Observation, existing loadedRecord, sourceBindingVerified bool) (string, error) {
 	if err := validateObservation(binding, "", observation); err != nil {
 		return "", err
 	}
@@ -146,6 +149,8 @@ func (s *Store) putLocked(binding Binding, observation evidence.Observation, exi
 		return "", err
 	}
 	_ = writeSupplementalSidecar(snapshotPath, value)
+	_ = writeWindowMetadataSidecar(snapshotPath, value)
+	_ = writeSourceBindingSidecar(snapshotPath, value, sourceBindingVerified)
 	return generation, nil
 }
 
@@ -289,13 +294,14 @@ func cachedResult(loaded loadedRecord, stale bool) Result {
 	value := loaded.record
 	observation := *value.Observation
 	restoreSupplementalFailures(&observation, loaded.supplementalFailures)
+	restoreWindowMetadata(&observation, loaded.windowMetadata)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}
 	if stale {
 		observation.Freshness = evidence.FreshStale
 	}
-	return Result{Observation: observation, Generation: value.Generation, FromCache: true}
+	return Result{Observation: observation, Generation: value.Generation, FromCache: true, SourceBindingVerified: loaded.sourceBindingVerified}
 }
 
 func cachedOnlyError(loaded loadedRecord) error {

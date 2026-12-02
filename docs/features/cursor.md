@@ -34,9 +34,12 @@ The observation timestamp is captured when primary usage is obtained and is not 
 
 Account identity remains `unknown` with no identifier, including after cache reuse.
 An explicit account selector cannot be verified and fails before HTTP.
-The normal shared cache and refresh lock retain the original observation timestamp and source binding.
+The normal shared cache and refresh lock retain the original observation timestamp and source binding. On the Linux file route, JSON v2 source references are derived only when the revision captured from the already-open credential file used by collection exactly matches the cache binding.
+Linux file-backed revision evidence is the metadata-only tuple `path, size, mtime, ctime, mode, dev, ino`; cache hits do not read or hash credential contents.
+Its residual boundary is the filesystem POSIX stat timestamp granularity, so two metadata writes inside one tick can remain indistinguishable.
 The macOS namespace is bound to the selected nonsecret CLI configuration, with a distinct Keychain source identity.
 A Keychain-only change without a CLI configuration change cannot be detected on a cache hit; cached evidence never asserts current login or authorization.
+Because the existing namespace cannot distinguish that rotation, JSON v2 reports an unknown source binding for both live and cached macOS Keychain observations rather than presenting the namespace as credential-revision evidence.
 
 ## Windows and units
 

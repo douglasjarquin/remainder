@@ -67,7 +67,7 @@ func normalize(raw *statusResponse, selectedAccount string, now time.Time) (evid
 		{id: "flow_credits", used: status.UsedFlowCredits, available: status.AvailableFlowCredits, monthly: monthlyValue(monthly, "flow")},
 		{id: "flex_credits", used: status.UsedFlexCredits, available: status.AvailableFlexCredits},
 	} {
-		window, emitted, incomplete, err := creditWindow(family.id, family.used, family.available, family.monthly)
+		window, emitted, incomplete, err := creditWindow(family.id, family.used, family.available, family.monthly, status.PlanInfo != nil)
 		if err != nil {
 			return evidence.Observation{}, err
 		}
@@ -132,6 +132,13 @@ func quotaWindow(id string, percent *sourceNumber, reset *sourceReset, duration 
 	} else {
 		partial = true
 	}
+	sourceIdentifiers := make([]string, 0, 2)
+	if percent != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus."+id+"QuotaRemainingPercent")
+	}
+	if reset != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus."+id+"QuotaResetAtUnix")
+	}
 	limits := []evidence.Limit{
 		{ID: id + "_used", Field: evidence.Field("used"), Value: used},
 		{ID: id + "_remaining", Field: evidence.FieldRemaining, Value: remaining},
@@ -143,7 +150,7 @@ func quotaWindow(id string, percent *sourceNumber, reset *sourceReset, duration 
 	} else {
 		partial = true
 	}
-	return evidence.Window{ID: evidence.WindowID(id), Scope: evidence.ScopeAccount, Unit: "percent", Limits: limits}, true, partial, nil
+	return evidence.Window{ID: evidence.WindowID(id), Scope: evidence.ScopeAccount, Unit: "percent", Limits: limits, Metadata: devinMetadata(sourceIdentifiers, evidence.WindowCategoryRestriction, evidence.ApplicabilityAccount)}, true, partial, nil
 }
 
 func acuWindow(status *planStatus) (evidence.Window, bool, bool, error) {
@@ -196,10 +203,23 @@ func acuWindow(status *planStatus) (evidence.Window, bool, bool, error) {
 	} else {
 		partial = true
 	}
-	return evidence.Window{ID: "acu", Scope: evidence.ScopeAccount, Unit: "acu", Limits: limits}, true, partial, nil
+	sourceIdentifiers := make([]string, 0, 4)
+	if status.AcuConsumed != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus.acuConsumed")
+	}
+	if status.AcuLimit != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus.acuLimit")
+	}
+	if status.PlanStart != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus.planStart")
+	}
+	if status.PlanEnd != nil {
+		sourceIdentifiers = append(sourceIdentifiers, "userStatus.planStatus.planEnd")
+	}
+	return evidence.Window{ID: "acu", Scope: evidence.ScopeAccount, Unit: "acu", Limits: limits, Metadata: devinMetadata(sourceIdentifiers, evidence.WindowCategoryAllowance, evidence.ApplicabilityUnknown)}, true, partial, nil
 }
 
-func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.Window, bool, bool, error) {
+func creditWindow(id string, used, available, monthly *sourceNumber, nestedMonthly bool) (evidence.Window, bool, bool, error) {
 	if used == nil && available == nil && monthly == nil {
 		return evidence.Window{}, false, false, nil
 	}
@@ -255,7 +275,7 @@ func creditWindow(id string, used, available, monthly *sourceNumber) (evidence.W
 		}
 		limits = append(limits, evidence.Limit{ID: id + "_limit", Field: evidence.Field("limit"), Value: limit})
 	}
-	return evidence.Window{ID: evidence.WindowID(id), Scope: evidence.ScopeAccount, Unit: "credits", Limits: limits}, true, partial, nil
+	return evidence.Window{ID: evidence.WindowID(id), Scope: evidence.ScopeAccount, Unit: "credits", Limits: limits, Metadata: devinMetadata(devinCreditSources(id, used, available, monthly, nestedMonthly), evidence.WindowCategoryBalance, evidence.ApplicabilityUnknown)}, true, partial, nil
 }
 
 // isUnlimitedSentinel reports whether a Devin allowance carries the source's
@@ -291,4 +311,37 @@ func numericValue(value float64, bound bool) (evidence.Value, error) {
 		state = evidence.ValueZero
 	}
 	return evidence.Value{State: state, Amount: &number}, nil
+}
+
+func devinMetadata(sourceIdentifiers []string, category evidence.WindowCategory, applicability evidence.ApplicabilityKind) *evidence.WindowMetadata {
+	return &evidence.WindowMetadata{SourceIdentifiers: sourceIdentifiers, Category: category, Applicability: evidence.WindowApplicability{Kind: applicability}, Pool: evidence.WindowPool{Status: evidence.PoolStatusUnknown}}
+}
+
+func devinCreditSources(id string, used, available, monthly *sourceNumber, nestedMonthly bool) []string {
+	var usedName, availableName, monthlyName string
+	switch id {
+	case "prompt_credits":
+		usedName, availableName, monthlyName = "usedPromptCredits", "availablePromptCredits", "monthlyPromptCredits"
+	case "flow_credits":
+		usedName, availableName, monthlyName = "usedFlowCredits", "availableFlowCredits", "monthlyFlowCredits"
+	case "flex_credits":
+		usedName, availableName = "usedFlexCredits", "availableFlexCredits"
+	default:
+		return nil
+	}
+	sources := make([]string, 0, 3)
+	if used != nil {
+		sources = append(sources, "userStatus.planStatus."+usedName)
+	}
+	if available != nil {
+		sources = append(sources, "userStatus.planStatus."+availableName)
+	}
+	if monthly != nil && monthlyName != "" {
+		prefix := "planInfo."
+		if nestedMonthly {
+			prefix = "userStatus.planStatus.planInfo."
+		}
+		sources = append(sources, prefix+monthlyName)
+	}
+	return sources
 }

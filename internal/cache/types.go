@@ -2,7 +2,9 @@ package cache
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -59,6 +61,14 @@ func (p Policy) Validate() error {
 	}
 }
 
+type RevisionEvidence uint8
+
+const (
+	RevisionEvidenceUnknown RevisionEvidence = iota
+	RevisionEvidenceDistinct
+	RevisionEvidenceIndistinct
+)
+
 type Binding struct {
 	Provider              evidence.Provider
 	Profile               evidence.Profile
@@ -66,6 +76,7 @@ type Binding struct {
 	SourceKind            string
 	SourceName            string
 	CredentialFingerprint string
+	RevisionEvidence      RevisionEvidence
 }
 
 func (b Binding) Validate() error {
@@ -73,6 +84,14 @@ func (b Binding) Validate() error {
 		return ErrInvalidBinding
 	}
 	return nil
+}
+
+func SourceBindingReference(binding Binding) string {
+	if binding.Validate() != nil || binding.RevisionEvidence != RevisionEvidenceDistinct {
+		return ""
+	}
+	value := "remainder-source-binding-v1\x00" + string(binding.Provider) + "\x00" + string(binding.Profile) + "\x00" + binding.ResponseBoundary + "\x00" + binding.SourceKind + "\x00" + binding.SourceName + "\x00" + binding.CredentialFingerprint
+	return "sbv1_" + fmt.Sprintf("%x", sha256.Sum256([]byte(value)))
 }
 
 type FailureKind string
@@ -86,8 +105,10 @@ const (
 )
 
 type FetchResult struct {
-	Observation evidence.Observation
-	Err         error
+	Observation           evidence.Observation
+	Err                   error
+	SkipPersist           bool
+	SourceBindingVerified bool
 }
 
 type BackoffError struct {
@@ -103,15 +124,16 @@ func (e *BackoffError) Unwrap() error {
 }
 
 type Result struct {
-	Observation     evidence.Observation
-	Generation      string
-	FromCache       bool
-	Warning         Warning
-	CacheError      error
-	CollectionError error
-	FailureKind     FailureKind
-	ProviderRetryAt *time.Time
-	RetryAt         *time.Time
+	Observation           evidence.Observation
+	Generation            string
+	FromCache             bool
+	SourceBindingVerified bool
+	Warning               Warning
+	CacheError            error
+	CollectionError       error
+	FailureKind           FailureKind
+	ProviderRetryAt       *time.Time
+	RetryAt               *time.Time
 }
 
 type Warning string
