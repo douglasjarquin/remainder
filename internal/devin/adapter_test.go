@@ -279,7 +279,7 @@ func TestCacheBinding_bindsCredentialFileWithoutNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CacheBinding: %v", err)
 	}
-	if binding.Provider != "devin" || binding.Profile != "default" || binding.SourceKind != "native_file_http" || binding.SourceName != "devin_credentials_toml" || binding.ResponseBoundary != "user_status_v2" || binding.CredentialFingerprint == "" || requests.Load() != 0 {
+	if binding.Provider != "devin" || binding.Profile != "default" || binding.SourceKind != "native_file_http" || binding.SourceName != "devin_credentials_toml" || binding.ResponseBoundary != "user_status_v3" || binding.CredentialFingerprint == "" || requests.Load() != 0 {
 		t.Fatalf("binding=%+v requests=%d", binding, requests.Load())
 	}
 	otherFile := writeCredentials(t, `windsurf_api_key = "other-key"`+"\n")

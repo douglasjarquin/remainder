@@ -302,8 +302,6 @@ func TestRuntimeAdapter_Devin_oldNormalizationCacheCannotCertifyUnlimited(t *tes
 	if err != nil {
 		t.Fatalf("CacheBinding: %v", err)
 	}
-	legacy := current
-	legacy.ResponseBoundary = "user_status"
 	amount := evidence.JSONNumber("12.5")
 	legacyObservation := evidence.Observation{
 		SchemaVersion: evidence.SchemaV1, Provider: "devin", Profile: "default",
@@ -315,12 +313,18 @@ func TestRuntimeAdapter_Devin_oldNormalizationCacheCannotCertifyUnlimited(t *tes
 			{ID: "acu_remaining", Field: evidence.FieldRemaining, Value: evidence.Value{State: evidence.ValueUnlimited}},
 		}}},
 	}
-	if _, err := store.Put(t.Context(), legacy, legacyObservation); err != nil {
-		t.Fatalf("seed legacy cache: %v", err)
-	}
-	legacyPath := store.SnapshotPath(legacy)
-	if legacyPath == store.SnapshotPath(current) {
-		t.Fatal("normalization generation does not change the cache key")
+	legacyPaths := make([]string, 0, 2)
+	for _, boundary := range []string{"user_status", "user_status_v2"} {
+		legacy := current
+		legacy.ResponseBoundary = boundary
+		if _, err := store.Put(t.Context(), legacy, legacyObservation); err != nil {
+			t.Fatalf("seed legacy cache %s: %v", boundary, err)
+		}
+		legacyPath := store.SnapshotPath(legacy)
+		if legacyPath == store.SnapshotPath(current) {
+			t.Fatalf("normalization generation %s does not change the cache key", boundary)
+		}
+		legacyPaths = append(legacyPaths, legacyPath)
 	}
 
 	var onlyOut, onlyErr bytes.Buffer
@@ -336,8 +340,10 @@ func TestRuntimeAdapter_Devin_oldNormalizationCacheCannotCertifyUnlimited(t *tes
 	if autoCode != 3 || requests.Load() != 1 || !strings.Contains(autoOut.String(), `"id":"acu_remaining","field":"remaining","state":"unknown"`) || autoErr.String() != "remainder: partial evidence\n" {
 		t.Fatalf("cache=auto code=%d stdout=%q stderr=%q requests=%d", autoCode, autoOut.String(), autoErr.String(), requests.Load())
 	}
-	if _, err := os.Stat(legacyPath); err != nil {
-		t.Fatalf("legacy cache record was removed: %v", err)
+	for _, legacyPath := range legacyPaths {
+		if _, err := os.Stat(legacyPath); err != nil {
+			t.Fatalf("legacy cache record was removed: %v", err)
+		}
 	}
 }
 
