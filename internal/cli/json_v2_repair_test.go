@@ -259,8 +259,7 @@ func (s *backoffWriteFailureSource) CacheBinding(context.Context, evidence.Reque
 
 func (s *backoffWriteFailureSource) Observe(context.Context, evidence.Request) (evidence.Observation, error) {
 	s.calls++
-	directory := filepath.Dir(s.store.SnapshotPath(s.binding))
-	if err := os.Chmod(directory, 0o500); err != nil {
+	if err := os.Mkdir(s.store.SnapshotPath(s.binding), 0o700); err != nil {
 		return evidence.Observation{}, err
 	}
 	return evidence.Observation{}, &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: s.now.Add(30 * time.Second), Err: errors.New("synthetic rate limit")}
@@ -271,8 +270,6 @@ func TestExecuteJSONV2_backoffSnapshotWriteFailureAddsCacheWarning(t *testing.T)
 	store := cache.New(filepath.Join(t.TempDir(), "cache"), cache.Options{Now: func() time.Time { return now }})
 	binding := cache.Binding{Provider: "codex", Profile: "default", ResponseBoundary: "usage", SourceKind: "native_file_http", SourceName: "codex_auth_json", CredentialFingerprint: "synthetic"}
 	source := &backoffWriteFailureSource{binding: binding, store: store, now: now}
-	directory := filepath.Dir(store.SnapshotPath(binding))
-	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
 	adapter := runtimeAdapter{codex: source, newStore: func() (*cache.Store, error) { return store, nil }}
 	var stdout, stderr bytes.Buffer
 
@@ -290,4 +287,116 @@ func TestExecuteJSONV2_backoffSnapshotWriteFailureAddsCacheWarning(t *testing.T)
 	if !cacheWarning || !typedFailure {
 		t.Fatalf("diagnostics=%+v stdout=%q", envelope.Diagnostics, stdout.String())
 	}
+}
+
+func seedCodexForRetryDiagnosticTest(t *testing.T, now time.Time, server *httptest.Server) runtimeAdapter {
+	t.Helper()
+	adapter := failureRuntimeAdapter(t, server, now)
+	var stdout, stderr bytes.Buffer
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+	if code != 0 {
+		t.Fatalf("seed code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	return adapter
+}
+
+func assertRetryAttributionDiagnostics(t *testing.T, output string, provider string, wantRetryAt string) {
+	t.Helper()
+	envelope := decodeV2Raw(t, output)
+	observations, _ := envelope["observations"].([]any)
+	diagnostics, _ := envelope["diagnostics"].([]any)
+	if len(observations) != 0 {
+		t.Fatalf("observations=%v stdout=%q", observations, output)
+	}
+	originating := 0
+	selections := 0
+	for _, value := range diagnostics {
+		diagnostic, _ := value.(map[string]any)
+		_, hasRetryAt := diagnostic["retry_at"]
+		_, hasProviderRetryAt := diagnostic["provider_retry_at"]
+		isOriginating := diagnostic["category"] == diagnosticQuotaCollectionFailure && diagnostic["failure_kind"] == cache.FailureDetailRateLimited
+		if isOriginating {
+			if diagnostic["provider"] == provider {
+				originating++
+			}
+			if diagnostic["retry_at"] != wantRetryAt || diagnostic["provider_retry_at"] != wantRetryAt {
+				t.Fatalf("originating diagnostic=%v stdout=%q", diagnostic, output)
+			}
+		} else if hasRetryAt || hasProviderRetryAt {
+			t.Fatalf("unrelated diagnostic inherited retry metadata: %v stdout=%q", diagnostic, output)
+		}
+		if diagnostic["category"] == diagnosticInvalidSelection && diagnostic["provider"] == provider {
+			selections++
+		}
+	}
+	if originating != 1 || selections != 1 {
+		t.Fatalf("originating=%d selections=%d diagnostics=%v stdout=%q", originating, selections, diagnostics, output)
+	}
+}
+
+func TestDiagnosticForError_nonCollectionFailuresIgnoreCacheRetryMetadata(t *testing.T) {
+	now := fixedCLINow()
+	retryAt := now.Add(30 * time.Second)
+	result := cache.Result{RetryAt: &retryAt, ProviderRetryAt: &retryAt}
+	request := evidence.Request{Provider: "codex", Profile: "default"}
+	for _, err := range []error{context.Canceled, evidence.ErrInvalidSelection, evidence.ErrNoMatch, evidence.ErrStale, cache.ErrUnavailable, ErrUnavailable, errors.New("unknown")} {
+		diagnostic := diagnosticForError(request, err, result)
+		if diagnostic.RetryAt != nil || diagnostic.ProviderRetryAt != nil {
+			t.Fatalf("err=%v diagnostic=%+v", err, diagnostic)
+		}
+	}
+	warning := cacheWarningDiagnostic(request, cache.WarningBackoffNotPersisted)
+	if warning.RetryAt != nil || warning.ProviderRetryAt != nil {
+		t.Fatalf("cache warning diagnostic=%+v", warning)
+	}
+}
+
+func TestExecuteJSONV2_retryDeadlinesDoNotAttributeToInvalidSelection(t *testing.T) {
+	now := fixedCLINow()
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if status.Load() == http.StatusOK {
+			_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1}}}`))
+			return
+		}
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	adapter := seedCodexForRetryDiagnosticTest(t, now, server)
+	status.Store(http.StatusTooManyRequests)
+	var stdout, stderr bytes.Buffer
+
+	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--refresh", "--stale-on-error", "--window=absent", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+
+	if code != 2 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	assertRetryAttributionDiagnostics(t, stdout.String(), "codex", now.Add(30*time.Second).Format(time.RFC3339Nano))
+}
+
+func TestExecuteJSONV2_mixedRetryDeadlinesDoNotAttributeToInvalidSelection(t *testing.T) {
+	now := fixedCLINow()
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if status.Load() == http.StatusOK {
+			_, _ = w.Write([]byte(`{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":1}}}`))
+			return
+		}
+		w.Header().Set("Retry-After", "30")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	t.Cleanup(server.Close)
+	adapter := seedCodexForRetryDiagnosticTest(t, now, server)
+	status.Store(http.StatusTooManyRequests)
+	var stdout, stderr bytes.Buffer
+
+	code := executeWithAdapterAt(t.Context(), []string{"--all", "--refresh", "--stale-on-error", "--window=absent", "--format=json-v2"}, &stdout, &stderr, "test", now, adapter)
+
+	if code != 1 {
+		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	assertRetryAttributionDiagnostics(t, stdout.String(), "codex", now.Add(30*time.Second).Format(time.RFC3339Nano))
 }

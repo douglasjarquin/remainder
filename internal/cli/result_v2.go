@@ -192,15 +192,17 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 	case errors.Is(err, evidence.ErrProviderUnavailable), errors.Is(err, ErrUnavailable):
 		diagnostic.Category, diagnostic.Origin, diagnostic.Scope, diagnostic.Message = diagnosticQuotaCollectionFailure, "provider", "collection", "quota is unavailable"
 	}
-	if result.RetryAt != nil {
-		diagnostic.RetryAt = formatDiagnosticTime(*result.RetryAt)
-	} else if backoff, ok := errors.AsType[*cache.BackoffError](err); ok {
-		diagnostic.RetryAt = formatDiagnosticTime(backoff.RetryAt)
-	}
-	if result.ProviderRetryAt != nil {
-		diagnostic.ProviderRetryAt = formatDiagnosticTime(*result.ProviderRetryAt)
-	} else if fetch, ok := errors.AsType[*cache.FetchError](err); ok && !fetch.RetryAt.IsZero() {
-		diagnostic.ProviderRetryAt = formatDiagnosticTime(fetch.RetryAt)
+	if errors.Is(err, evidence.ErrProviderUnavailable) || errors.Is(err, cache.ErrBackoff) {
+		if result.RetryAt != nil {
+			diagnostic.RetryAt = formatDiagnosticTime(*result.RetryAt)
+		} else if backoff, ok := errors.AsType[*cache.BackoffError](err); ok {
+			diagnostic.RetryAt = formatDiagnosticTime(backoff.RetryAt)
+		}
+		if result.ProviderRetryAt != nil {
+			diagnostic.ProviderRetryAt = formatDiagnosticTime(*result.ProviderRetryAt)
+		} else if fetch, ok := errors.AsType[*cache.FetchError](err); ok && !fetch.RetryAt.IsZero() {
+			diagnostic.ProviderRetryAt = formatDiagnosticTime(fetch.RetryAt)
+		}
 	}
 	if diagnostic.Category == diagnosticQuotaCollectionFailure {
 		kind := result.FailureKind
