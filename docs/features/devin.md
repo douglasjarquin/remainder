@@ -31,10 +31,13 @@ The usual freshness, cache, scope, account, and pace rules apply to the same nor
 
 ACU usage, when the plan reports `acuConsumed` or `acuLimit`, uses window ID `acu` with unit `acu`, `used` and `remaining` limits, and the `planEnd`/`planStart` cycle as reset and duration.
 Prompt, flow, and flex credit balances, when reported, use window IDs `prompt_credits`, `flow_credits`, and `flex_credits` with unit `credits`.
-The source's unlimited sentinel is exactly `-1`, accepted in any equivalent numeric spelling such as `-1.0`, `"-1"`, or `-1e0`.
+The source's unlimited sentinel is exactly decimal `-1`, accepted in any equivalent numeric spelling such as `-1.0`, `"-1"`, or `-1e0`.
 It is interpreted as unlimited for the ACU `acuLimit`, the prompt, flow, and flex `available*Credits` balances, and the monthly prompt and flow credit limits.
 An absent `used` value is `not_applicable` only when that window's remaining balance carries the recognized `-1` sentinel.
+Sentinel, zero, and negative classification uses the exact source decimal before binary floating-point conversion.
+Near-sentinel values such as `-1.00000000000000001` and `-0.99999999999999999` are not unlimited, tiny nonzero negatives such as `-1e-400` are not zero, and exact `-0` remains zero.
 Any other negative allowance, remaining, or limit value, such as `-2` or `-0.5`, is unsupported source evidence: the affected field is unknown, never zero or unlimited, and the observation is partial with exit 3.
+A finite credit or ACU value that overflows finite `float64` representation, or a nonzero value that underflows to floating-point zero, is likewise unknown and partial without discarding unrelated valid windows.
 An unsupported negative never makes an absent `used` value `not_applicable`, and selecting the affected field as a scalar is undefined.
 Unrelated daily, weekly, ACU, and credit evidence in the same response is preserved.
 A negative `used` value is unknown, and a bounded allowance with an unreported used value marks the observation partial.

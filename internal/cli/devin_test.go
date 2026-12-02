@@ -243,7 +243,7 @@ func TestExecute_native_Devin_unsupportedNegativeIsPartialNotUnlimited(t *testin
 		{
 			name:    "compact",
 			args:    []string{"--provider=devin", "--profile=default", "--cache=off"},
-			want:    []string{`provider="devin" profile="default"`, "partial"},
+			want:    []string{`provider="devin" profile="default"`, "partial", `flow_credits/account:remaining=unknown`, `weekly/account:`, `remaining=60percent`},
 			code:    3,
 			wantErr: "remainder: partial evidence\n",
 		},
@@ -338,5 +338,66 @@ func TestRuntimeAdapter_Devin_oldNormalizationCacheCannotCertifyUnlimited(t *tes
 	}
 	if _, err := os.Stat(legacyPath); err != nil {
 		t.Fatalf("legacy cache record was removed: %v", err)
+	}
+}
+
+func writeDevinCLINearSentinelNegative(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	fmt.Fprint(w, `{"userStatus":{"userId":"user-test","planStatus":{"dailyQuotaRemainingPercent":80,"dailyQuotaResetAtUnix":"1790064000","weeklyQuotaRemainingPercent":60,"weeklyQuotaResetAtUnix":"1790496000","usedFlowCredits":"1","availableFlowCredits":-1.00000000000000001}}}`)
+}
+
+func TestExecute_native_Devin_nearSentinelNegativeIsPartialAndUndefined(t *testing.T) {
+	now := fixedCLINow()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeDevinCLINearSentinelNegative(w)
+	}))
+	defer server.Close()
+	adapter := devinRuntimeAdapter(t, server, now)
+	for _, test := range []struct {
+		name    string
+		args    []string
+		want    []string
+		code    int
+		wantErr string
+	}{
+		{
+			name:    "JSON",
+			args:    []string{"--provider=devin", "--profile=default", "--cache=off", "--format=json"},
+			want:    []string{`"outcome":"partial"`, `"id":"flow_credits_remaining","field":"remaining","state":"unknown"`, `"id":"flow_credits_used","field":"used","state":"defined","amount":1`, `"id":"weekly_remaining","field":"remaining","state":"defined","amount":60`},
+			code:    3,
+			wantErr: "remainder: partial evidence\n",
+		},
+		{
+			name:    "compact",
+			args:    []string{"--provider=devin", "--profile=default", "--cache=off"},
+			want:    []string{`flow_credits/account:remaining=unknown`, `weekly/account:`, `remaining=60percent`},
+			code:    3,
+			wantErr: "remainder: partial evidence\n",
+		},
+		{
+			name:    "scalar unsupported field is undefined",
+			args:    []string{"value", "--provider=devin", "--profile=default", "--window=flow_credits", "--field=remaining", "--cache=off"},
+			code:    2,
+			wantErr: "undefined",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := executeWithAdapterAt(t.Context(), test.args, &stdout, &stderr, "test", now, adapter)
+			t.Logf("exit=%d\nstdout=%s\nstderr=%s", code, stdout.String(), stderr.String())
+
+			if code != test.code || !strings.Contains(stderr.String(), test.wantErr) {
+				t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+			}
+			if test.code == 2 && stdout.Len() != 0 {
+				t.Fatalf("scalar stdout=%q", stdout.String())
+			}
+			for _, want := range test.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("missing %s in stdout=%q", want, stdout.String())
+				}
+			}
+		})
 	}
 }

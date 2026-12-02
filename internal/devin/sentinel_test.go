@@ -113,3 +113,104 @@ func TestNormalize_negativeUsedRemainsUnknown(t *testing.T) {
 	assertState(t, flow, "flow_credits_used", evidence.ValueUnknown)
 	assertLimit(t, flow, "flow_credits_remaining", "5")
 }
+
+func TestNormalize_nearSentinelNegativeAllowanceIsNotUnlimited(t *testing.T) {
+	for _, value := range []string{`-1.00000000000000001`, `"-1.00000000000000001"`, `-0.99999999999999999`, `"-0.99999999999999999"`} {
+		t.Run(value, func(t *testing.T) {
+			observation := normalizeSentinelPayload(t, fmt.Sprintf(`"availableFlowCredits":%s`, value))
+
+			if observation.Outcome != evidence.OutcomePartial {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			flow := findWindow(t, observation, "flow_credits")
+			assertState(t, flow, "flow_credits_remaining", evidence.ValueUnknown)
+			assertState(t, flow, "flow_credits_used", evidence.ValueUnknown)
+			assertLimit(t, findWindow(t, observation, "weekly"), "weekly_remaining", "60")
+		})
+	}
+}
+
+func TestNormalize_negativeDecimalUnderflowRemainsUnsupported(t *testing.T) {
+	for _, value := range []string{`-1e-400`, `"-1e-400"`} {
+		for _, test := range []struct {
+			name      string
+			fields    string
+			unknown   string
+			defined   string
+			definedTo string
+		}{
+			{name: "used", fields: `"usedFlowCredits":%s,"availableFlowCredits":"5"`, unknown: "flow_credits_used", defined: "flow_credits_remaining", definedTo: "5"},
+			{name: "remaining", fields: `"usedFlowCredits":"1","availableFlowCredits":%s`, unknown: "flow_credits_remaining", defined: "flow_credits_used", definedTo: "1"},
+		} {
+			t.Run(value+"/"+test.name, func(t *testing.T) {
+				observation := normalizeSentinelPayload(t, fmt.Sprintf(test.fields, value))
+
+				if observation.Outcome != evidence.OutcomePartial {
+					t.Fatalf("outcome=%q", observation.Outcome)
+				}
+				flow := findWindow(t, observation, "flow_credits")
+				assertState(t, flow, test.unknown, evidence.ValueUnknown)
+				assertLimit(t, flow, test.defined, test.definedTo)
+			})
+		}
+	}
+}
+
+func TestNormalize_positiveDecimalUnderflowIsNotMeasuredZero(t *testing.T) {
+	for _, value := range []string{`1e-400`, `"1e-400"`} {
+		t.Run(value, func(t *testing.T) {
+			observation := normalizeSentinelPayload(t, fmt.Sprintf(`"usedFlowCredits":"1","availableFlowCredits":%s`, value))
+
+			if observation.Outcome != evidence.OutcomePartial {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			flow := findWindow(t, observation, "flow_credits")
+			assertState(t, flow, "flow_credits_remaining", evidence.ValueUnknown)
+			assertLimit(t, flow, "flow_credits_used", "1")
+		})
+	}
+}
+
+func TestNormalize_overflowingCreditFieldOnlyMarksThatWindowPartial(t *testing.T) {
+	for _, value := range []string{`-1e309`, `"-1e309"`, `1e309`, `"1e309"`} {
+		t.Run(value, func(t *testing.T) {
+			observation := normalizeSentinelPayload(t, fmt.Sprintf(`"usedFlowCredits":"1","availableFlowCredits":%s`, value))
+
+			if observation.Outcome != evidence.OutcomePartial {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			flow := findWindow(t, observation, "flow_credits")
+			assertState(t, flow, "flow_credits_remaining", evidence.ValueUnknown)
+			assertLimit(t, flow, "flow_credits_used", "1")
+			assertLimit(t, findWindow(t, observation, "weekly"), "weekly_remaining", "60")
+		})
+	}
+}
+
+func TestNormalize_exactNegativeZeroRemainsZero(t *testing.T) {
+	for _, value := range []string{`-0`, `"-0"`, `0`, `"0"`} {
+		t.Run(value, func(t *testing.T) {
+			observation := normalizeSentinelPayload(t, fmt.Sprintf(`"usedFlowCredits":%[1]s,"availableFlowCredits":%[1]s`, value))
+
+			if observation.Outcome != evidence.OutcomeComplete {
+				t.Fatalf("outcome=%q", observation.Outcome)
+			}
+			flow := findWindow(t, observation, "flow_credits")
+			assertState(t, flow, "flow_credits_used", evidence.ValueZero)
+			assertState(t, flow, "flow_credits_remaining", evidence.ValueZero)
+		})
+	}
+}
+
+func TestSourceNumber_rejectsNonFiniteValues(t *testing.T) {
+	for _, value := range []string{`NaN`, `Inf`, `-Inf`, `"NaN"`, `"Inf"`, `"-Inf"`} {
+		t.Run(value, func(t *testing.T) {
+			var payload struct {
+				Number *sourceNumber `json:"number"`
+			}
+			if err := json.Unmarshal([]byte(`{"number":`+value+`}`), &payload); err == nil {
+				t.Fatalf("%s decoded without error", value)
+			}
+		})
+	}
+}
