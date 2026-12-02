@@ -13,7 +13,11 @@ import (
 	"github.com/douglasjarquin/remainder/internal/evidence"
 )
 
-const WarningStorageUnavailable Warning = "cache storage is unavailable; live collection bypasses caching"
+const (
+	WarningStorageUnavailable       Warning = "cache storage is unavailable; live collection bypasses caching"
+	WarningBackoffNotPersisted      Warning = "cache failure backoff was not persisted"
+	WarningFailureStateNotPersisted Warning = "cache failure state was not persisted"
+)
 
 type Store struct {
 	root    string
@@ -137,9 +141,11 @@ func (s *Store) putLocked(binding Binding, observation evidence.Observation, exi
 	}
 	generation := hex.EncodeToString(random)
 	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding), Generation: generation, Observation: &observation}
-	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
+	snapshotPath := s.SnapshotPath(binding)
+	if err := writeRecord(snapshotPath, value); err != nil {
 		return "", err
 	}
+	_ = writeSupplementalSidecar(snapshotPath, value)
 	return generation, nil
 }
 
@@ -204,11 +210,12 @@ func decide(loaded loadedRecord, expectedAccount string, policy Policy, now time
 func served(loaded loadedRecord, outcome decision) (Result, error, bool) {
 	switch outcome {
 	case decisionServeCached:
-		return cachedResult(loaded.record, false), nil, true
+		return cachedResult(loaded, false), nil, true
 	case decisionServeStale:
-		return cachedResult(loaded.record, true), nil, true
+		return staleResult(loaded), nil, true
 	case decisionBackedOff:
-		return Result{}, &BackoffError{RetryAt: *loaded.record.RetryAt}, true
+		retryAt := *loaded.record.RetryAt
+		return Result{FailureKind: loaded.record.LastFailure, RetryAt: &retryAt}, &BackoffError{RetryAt: retryAt}, true
 	case decisionCacheOnlyMiss:
 		return Result{}, cachedOnlyError(loaded), true
 	default:
@@ -216,8 +223,72 @@ func served(loaded loadedRecord, outcome decision) (Result, error, bool) {
 	}
 }
 
-func cachedResult(value record, stale bool) Result {
+func staleResult(loaded loadedRecord) Result {
+	result := cachedResult(loaded, true)
+	value := loaded.record
+	if value.LastFailure != FailureNone {
+		result.FailureKind = value.LastFailure
+	}
+	if value.RetryAt != nil {
+		retryAt := *value.RetryAt
+		result.RetryAt = &retryAt
+		result.CollectionError = &BackoffError{RetryAt: retryAt}
+	}
+	return result
+}
+
+func supplementalFailureMetadata(failures []evidence.Failure) []supplementalFailure {
+	if len(failures) == 0 {
+		return nil
+	}
+	metadata := make([]supplementalFailure, 0, len(failures))
+	for index, failure := range failures {
+		if failure.Cause == nil {
+			continue
+		}
+		kind, providerRetryAt := Classify(failure.Cause)
+		if kind == FailureNone {
+			continue
+		}
+		itemIndex := index
+		item := supplementalFailure{Index: &itemIndex, Scope: failure.Scope, Kind: kind}
+		if fetch, ok := errors.AsType[*FetchError](failure.Cause); ok && kind == FailureTransient && fetch.Detail == FailureDetailRateLimited {
+			item.Detail = fetch.Detail
+		}
+		if !providerRetryAt.IsZero() {
+			value := providerRetryAt
+			item.ProviderRetryAt = &value
+		}
+		metadata = append(metadata, item)
+	}
+	return metadata
+}
+
+func restoreSupplementalFailures(observation *evidence.Observation, metadata []supplementalFailure) {
+	if len(metadata) == 0 {
+		return
+	}
+	observation.Failures = append([]evidence.Failure(nil), observation.Failures...)
+	for _, item := range metadata {
+		if item.Index == nil {
+			continue
+		}
+		index := *item.Index
+		if index < 0 || index >= len(observation.Failures) || observation.Failures[index].Scope != item.Scope {
+			continue
+		}
+		var retryAt time.Time
+		if item.ProviderRetryAt != nil {
+			retryAt = *item.ProviderRetryAt
+		}
+		observation.Failures[index].Cause = &FetchError{Kind: item.Kind, Detail: item.Detail, RetryAt: retryAt, Err: errors.New("cached supplemental failure")}
+	}
+}
+
+func cachedResult(loaded loadedRecord, stale bool) Result {
+	value := loaded.record
 	observation := *value.Observation
+	restoreSupplementalFailures(&observation, loaded.supplementalFailures)
 	if observation.Account.Binding == evidence.IdentityVerified {
 		observation.Account.Binding = evidence.IdentityHistorical
 	}
@@ -239,11 +310,11 @@ func cachedOnlyError(loaded loadedRecord) error {
 }
 
 func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAccount string, policy Policy, fetched FetchResult) (Result, error) {
+	failure, providerRetryAt := Classify(fetched.Err)
 	if current.state == recordUnknown {
-		return Result{}, fetched.Err
+		return failureResult(fetched.Err, failure, providerRetryAt, nil), fetched.Err
 	}
 	now := s.options.Now()
-	failure, providerRetryAt := Classify(fetched.Err)
 	value := record{SchemaVersion: recordVersion, BindingHash: bindingHash(binding)}
 	if current.state == recordSupported {
 		value = current.record
@@ -257,10 +328,36 @@ func (s *Store) handleFailure(binding Binding, current loadedRecord, expectedAcc
 		value.RetryAt = &retryAt
 	}
 	if err := writeRecord(s.SnapshotPath(binding), value); err != nil {
-		return Result{}, fetched.Err
+		result := failureResult(fetched.Err, failure, providerRetryAt, nil)
+		result.CacheError = err
+		return result, fetched.Err
 	}
-	if decide(loadedRecord{state: recordSupported, record: value}, expectedAccount, policy, now, false) == decisionServeStale {
-		return cachedResult(value, true), nil
+	current.state = recordSupported
+	current.record = value
+	if decide(current, expectedAccount, policy, now, false) == decisionServeStale {
+		result := cachedResult(current, true)
+		result.CollectionError = fetched.Err
+		result.FailureKind = failure
+		result.ProviderRetryAt = retryHint(providerRetryAt)
+		result.RetryAt = value.RetryAt
+		return result, nil
 	}
-	return Result{}, fetched.Err
+	return failureResult(fetched.Err, failure, providerRetryAt, value.RetryAt), fetched.Err
+}
+
+func failureResult(err error, kind FailureKind, providerRetryAt time.Time, retryAt *time.Time) Result {
+	result := Result{CollectionError: err, FailureKind: kind, ProviderRetryAt: retryHint(providerRetryAt)}
+	if retryAt != nil {
+		value := *retryAt
+		result.RetryAt = &value
+	}
+	return result
+}
+
+func retryHint(value time.Time) *time.Time {
+	if value.IsZero() {
+		return nil
+	}
+	result := value
+	return &result
 }

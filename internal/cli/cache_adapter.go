@@ -126,27 +126,50 @@ type cacheAdapter interface {
 }
 
 func observe(cmd *cobra.Command, adapter Adapter, request evidence.Request, policy cache.Policy, policySet bool) (evidence.Observation, error) {
+	detail := observeDetailed(cmd, adapter, request, policy, policySet)
+	return detail.observation, detail.err
+}
+
+func observeDetailed(cmd *cobra.Command, adapter Adapter, request evidence.Request, policy cache.Policy, policySet bool) observationDetail {
 	if policy.Mode == cache.ModeOff {
 		if _, ok := adapter.(cacheAdapter); !ok && policySet {
-			return evidence.Observation{}, fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)
+			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
-		return adapter.Observe(cmd.Context(), request)
+		observation, err := adapter.Observe(cmd.Context(), request)
+		return observationDetail{observation: observation, err: err}
 	}
 	cached, ok := adapter.(cacheAdapter)
 	if !ok {
 		if policySet {
-			return evidence.Observation{}, fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)
+			return observationDetail{err: fmt.Errorf("%w: cache policy is unavailable for this adapter", ErrUsage)}
 		}
-		return adapter.Observe(cmd.Context(), request)
+		observation, err := adapter.Observe(cmd.Context(), request)
+		return observationDetail{observation: observation, err: err}
 	}
 	result, err := cached.ObserveWithCache(cmd.Context(), request, policy)
-	if canceled := cmd.Context().Err(); canceled != nil {
-		return evidence.Observation{}, canceled
+	detail := detailAfterCollection(cmd, observationDetail{observation: result.Observation, result: result, err: err})
+	if cmd.Context().Err() != nil {
+		return detail
 	}
 	if result.Warning != "" {
 		fmt.Fprintf(cmd.ErrOrStderr(), "remainder: warning: %s\n", result.Warning)
 	}
-	return result.Observation, err
+	return detail
+}
+
+func detailAfterCollection(cmd *cobra.Command, detail observationDetail) observationDetail {
+	detail.err = errorAfterCollection(detail.err, cmd.Context().Err())
+	return detail
+}
+
+func errorAfterCollection(err, canceled error) error {
+	if canceled == nil {
+		return err
+	}
+	if errors.Is(canceled, context.DeadlineExceeded) && errors.Is(err, cache.ErrLockTimeout) {
+		return err
+	}
+	return canceled
 }
 
 func readCachePolicy(cmd *cobra.Command) (cache.Policy, error) {

@@ -147,7 +147,7 @@ func (a Adapter) fetch(ctx context.Context, credential credentials) (evidence.Ob
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return evidence.Observation{}, errAuthorizationRejected()
 	case http.StatusTooManyRequests:
-		return evidence.Observation{}, &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Grok quota endpoint is rate limited")}
+		return evidence.Observation{}, &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Grok quota endpoint is rate limited")}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return evidence.Observation{}, &cache.FetchError{Kind: cache.FailureTransient, Err: fmt.Errorf("Grok quota endpoint returned HTTP %d", response.StatusCode)}

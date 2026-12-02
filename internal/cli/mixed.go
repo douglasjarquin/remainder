@@ -109,37 +109,55 @@ func runAllReport(cmd *cobra.Command, adapter Adapter, opts options, now func() 
 		requests[index] = request
 	}
 	results := collector.ObserveAll(cmd.Context(), requests, opts.cachePolicy)
-	if err := cmd.Context().Err(); err != nil {
-		return err
+	canceled := cmd.Context().Err()
+	if canceled != nil && opts.format != formatJSONV2 {
+		return canceled
 	}
 	evaluatedAt := now()
-	observations, failures, partial := assembleMixed(results, requests, opts, evaluatedAt)
+	observations, failures, diagnostics, partial := assembleMixed(results, requests, opts, evaluatedAt)
 	for _, request := range requests {
 		result, found := resultFor(results, request)
 		if found && result.Result.Warning != "" {
 			fmt.Fprintf(cmd.ErrOrStderr(), "remainder: warning: %s/%s: %s\n", request.Provider, request.Profile, result.Result.Warning)
 		}
 	}
-	if len(observations) == 0 {
-		return &mixedUnavailableError{failures: failures}
+	if errors.Is(canceled, context.Canceled) {
+		diagnostics = append(diagnostics, resultDiagnostic{Category: diagnosticCancellation, Origin: "cli", Scope: "operation", Message: "operation canceled"})
 	}
 	outcome := evidence.OutcomeComplete
 	if partial || len(failures) > 0 {
 		outcome = evidence.OutcomePartial
 	}
-	switch opts.format {
-	case "json":
-		if err := writeMixedJSON(cmd.OutOrStdout(), observations, failures, outcome); err != nil {
+	if len(observations) == 0 {
+		outcome = evidence.OutcomeUnavailable
+		err := error(&mixedUnavailableError{failures: failures})
+		if canceled != nil {
+			err = canceled
+		}
+		return writeV2Failure(err, cmd.OutOrStdout(), opts, observations, diagnostics, outcome)
+	}
+	if opts.format == formatJSONV2 {
+		if err := writeResultV2(cmd.OutOrStdout(), observations, diagnostics, outcome); err != nil {
 			return err
 		}
-	case "toon":
-		if err := writeMixedTOON(cmd.OutOrStdout(), observations, failures, outcome); err != nil {
-			return err
+	} else {
+		switch opts.format {
+		case "json":
+			if err := writeMixedJSON(cmd.OutOrStdout(), observations, failures, outcome); err != nil {
+				return err
+			}
+		case "toon":
+			if err := writeMixedTOON(cmd.OutOrStdout(), observations, failures, outcome); err != nil {
+				return err
+			}
+		default:
+			if err := writeMixedCompact(cmd.OutOrStdout(), observations, failures, outcome, evaluatedAt); err != nil {
+				return err
+			}
 		}
-	default:
-		if err := writeMixedCompact(cmd.OutOrStdout(), observations, failures, outcome, evaluatedAt); err != nil {
-			return err
-		}
+	}
+	if canceled != nil {
+		return canceled
 	}
 	if outcome == evidence.OutcomePartial {
 		return ErrPartial
@@ -147,39 +165,55 @@ func runAllReport(cmd *cobra.Command, adapter Adapter, opts options, now func() 
 	return nil
 }
 
-func assembleMixed(results []collectionResult, requests []evidence.Request, opts options, evaluatedAt time.Time) ([]evidence.Observation, []mixedFailure, bool) {
+func assembleMixed(results []collectionResult, requests []evidence.Request, opts options, evaluatedAt time.Time) ([]evidence.Observation, []mixedFailure, []resultDiagnostic, bool) {
 	observations := make([]evidence.Observation, 0, len(requests))
 	failures := make([]mixedFailure, 0, len(requests))
+	diagnostics := make([]resultDiagnostic, 0, len(requests))
 	partial := false
 	for _, request := range requests {
 		result, found := resultFor(results, request)
+		if found && result.Result.Warning != "" {
+			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, result.Result.Warning))
+		} else if found && result.Result.CacheError != nil {
+			diagnostics = append(diagnostics, cacheWarningDiagnostic(request, cachePersistenceWarning(result.Result)))
+		}
 		if !found {
-			failures = append(failures, failureFor(request, errors.New("collection returned no result")))
+			err := errors.New("collection returned no result")
+			failures = append(failures, failureFor(request, err))
+			diagnostics = append(diagnostics, diagnosticForError(request, err, cache.Result{}))
 			continue
 		}
 		if result.Err != nil {
 			failures = append(failures, failureFor(request, result.Err))
+			diagnostics = append(diagnostics, diagnosticForError(request, result.Err, result.Result))
 			continue
+		}
+		if result.Result.CollectionError != nil {
+			diagnostics = append(diagnostics, diagnosticForError(request, result.Result.CollectionError, result.Result))
 		}
 		observation := result.Result.Observation
 		if observation.Outcome == evidence.OutcomeUnavailable {
 			failures = append(failures, failureFor(request, ErrUnavailable))
+			diagnostics = append(diagnostics, diagnosticForError(request, ErrUnavailable, cache.Result{}))
 			continue
 		}
+		diagnostics = append(diagnostics, observationFailureDiagnostics(observation)...)
 		if opts.freshness == evidence.FreshOnly && observation.Freshness != evidence.FreshFresh {
 			failures = append(failures, failureFor(request, evidence.ErrStale))
+			diagnostics = append(diagnostics, diagnosticForError(request, evidence.ErrStale, cache.Result{}))
 			continue
 		}
 		observation = evidence.WithPace(observation, evaluatedAt)
 		selected, err := observation.ForRequest(request)
 		if err != nil {
 			failures = append(failures, failureFor(request, err))
+			diagnostics = append(diagnostics, diagnosticForError(request, err, cache.Result{}))
 			continue
 		}
 		observations = append(observations, selected)
 		partial = partial || selected.Outcome == evidence.OutcomePartial
 	}
-	return observations, failures, partial
+	return observations, failures, diagnostics, partial
 }
 
 func resultFor(results []collectionResult, request evidence.Request) (collectionResult, bool) {

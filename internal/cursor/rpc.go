@@ -31,7 +31,7 @@ func (a Adapter) postRPC(ctx context.Context, token, method string) ([]byte, err
 	case http.StatusForbidden:
 		return nil, &cache.FetchError{Kind: cache.FailurePermanent, Err: errForbidden}
 	case http.StatusTooManyRequests:
-		return nil, &cache.FetchError{Kind: cache.FailureTransient, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Cursor quota endpoint is rate limited")}
+		return nil, &cache.FetchError{Kind: cache.FailureTransient, Detail: cache.FailureDetailRateLimited, RetryAt: cache.ParseRetryAfter(response.Header.Get("Retry-After"), a.now()), Err: errors.New("Cursor quota endpoint is rate limited")}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, &cache.FetchError{Kind: cache.FailureTransient, Err: fmt.Errorf("Cursor quota endpoint returned HTTP %d", response.StatusCode)}
