@@ -21,6 +21,11 @@ import (
 
 func round5CursorRateLimitedPlanAdapter(t *testing.T, now time.Time, store *cache.Store) (runtimeAdapter, *atomic.Int32) {
 	t.Helper()
+	return round5CursorSupplementalStatusAdapter(t, now, store, http.StatusTooManyRequests, 0)
+}
+
+func round5CursorSupplementalStatusAdapter(t *testing.T, now time.Time, store *cache.Store, planStatus, sandStatus int) (runtimeAdapter, *atomic.Int32) {
+	t.Helper()
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("Cursor source is unsupported")
 	}
@@ -31,10 +36,9 @@ func round5CursorRateLimitedPlanAdapter(t *testing.T, now time.Time, store *cach
 		case "GetCurrentPeriodUsage":
 			_, _ = w.Write([]byte(`{"billingCycleStart":"2026-08-15T00:00:00Z","billingCycleEnd":"2026-09-15T00:00:00Z","planUsage":{"totalPercentUsed":25,"autoPercentUsed":50,"apiPercentUsed":0},"spendLimitUsage":{"individualLimit":2000,"individualRemaining":1250,"individualUsed":750}}`))
 		case "GetPlanInfo":
-			w.Header().Set("Retry-After", "30")
-			w.WriteHeader(http.StatusTooManyRequests)
+			writeRound5Status(w, planStatus)
 		case "GetSandUsageStatus":
-			_, _ = w.Write([]byte(`{}`))
+			writeRound5Status(w, sandStatus)
 		default:
 			t.Fatalf("unexpected Cursor RPC %q", r.URL.Path)
 		}
@@ -61,6 +65,17 @@ func round5CursorRateLimitedPlanAdapter(t *testing.T, now time.Time, store *cach
 		adapter.newStore = func() (*cache.Store, error) { return store, nil }
 	}
 	return adapter, &requests
+}
+
+func writeRound5Status(w http.ResponseWriter, status int) {
+	if status == 0 {
+		_, _ = w.Write([]byte(`{}`))
+		return
+	}
+	if status == http.StatusTooManyRequests {
+		w.Header().Set("Retry-After", "30")
+	}
+	w.WriteHeader(status)
 }
 
 func round5CodexLockAdapter(t *testing.T, now time.Time, operationTimeout time.Duration) (runtimeAdapter, *cache.Store, *atomic.Int32) {

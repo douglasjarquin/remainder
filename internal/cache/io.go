@@ -135,14 +135,19 @@ func validSupplementalFailures(observation *evidence.Observation, metadata []sup
 	seen := make(map[int]struct{}, len(metadata))
 	for _, item := range metadata {
 		validKind := item.Kind == FailureTransient || item.Kind == FailurePermanent || item.Kind == FailureRevoked || item.Kind == FailureAccountMismatch
-		validDetail := item.Detail == "" || item.Detail == FailureDetailRateLimited
-		if item.Index < 0 || item.Index >= len(observation.Failures) || observation.Failures[item.Index].Scope != item.Scope || !validKind || !validDetail {
+		validDetail := item.Detail == "" || (item.Kind == FailureTransient && item.Detail == FailureDetailRateLimited)
+		validRetryAt := item.ProviderRetryAt == nil || !item.ProviderRetryAt.IsZero()
+		if item.Scope == "" || item.Index == nil || !validKind || !validDetail || !validRetryAt {
 			return false
 		}
-		if _, duplicate := seen[item.Index]; duplicate {
+		index := *item.Index
+		if index < 0 || index >= len(observation.Failures) || observation.Failures[index].Scope != item.Scope {
 			return false
 		}
-		seen[item.Index] = struct{}{}
+		if _, duplicate := seen[index]; duplicate {
+			return false
+		}
+		seen[index] = struct{}{}
 	}
 	return true
 }

@@ -28,7 +28,7 @@ type supplementalSidecar struct {
 }
 
 type supplementalFailure struct {
-	Index           int         `json:"index"`
+	Index           *int        `json:"index"`
 	Scope           string      `json:"scope"`
 	Kind            FailureKind `json:"kind"`
 	Detail          string      `json:"detail,omitempty"`

@@ -250,8 +250,9 @@ func supplementalFailureMetadata(failures []evidence.Failure) []supplementalFail
 		if kind == FailureNone {
 			continue
 		}
-		item := supplementalFailure{Index: index, Scope: failure.Scope, Kind: kind}
-		if fetch, ok := errors.AsType[*FetchError](failure.Cause); ok && fetch.Detail == FailureDetailRateLimited {
+		itemIndex := index
+		item := supplementalFailure{Index: &itemIndex, Scope: failure.Scope, Kind: kind}
+		if fetch, ok := errors.AsType[*FetchError](failure.Cause); ok && kind == FailureTransient && fetch.Detail == FailureDetailRateLimited {
 			item.Detail = fetch.Detail
 		}
 		if !providerRetryAt.IsZero() {
@@ -269,14 +270,18 @@ func restoreSupplementalFailures(observation *evidence.Observation, metadata []s
 	}
 	observation.Failures = append([]evidence.Failure(nil), observation.Failures...)
 	for _, item := range metadata {
-		if item.Index < 0 || item.Index >= len(observation.Failures) || observation.Failures[item.Index].Scope != item.Scope {
+		if item.Index == nil {
+			continue
+		}
+		index := *item.Index
+		if index < 0 || index >= len(observation.Failures) || observation.Failures[index].Scope != item.Scope {
 			continue
 		}
 		var retryAt time.Time
 		if item.ProviderRetryAt != nil {
 			retryAt = *item.ProviderRetryAt
 		}
-		observation.Failures[item.Index].Cause = &FetchError{Kind: item.Kind, Detail: item.Detail, RetryAt: retryAt, Err: errors.New("cached supplemental failure")}
+		observation.Failures[index].Cause = &FetchError{Kind: item.Kind, Detail: item.Detail, RetryAt: retryAt, Err: errors.New("cached supplemental failure")}
 	}
 }
 

@@ -169,7 +169,7 @@ func observationFailureDiagnostics(observation evidence.Observation) []resultDia
 			if !providerRetryAt.IsZero() {
 				diagnostic.ProviderRetryAt = formatDiagnosticTime(providerRetryAt)
 			}
-			if fetch, ok := errors.AsType[*cache.FetchError](failure.Cause); ok && fetch.Detail != "" {
+			if fetch, ok := errors.AsType[*cache.FetchError](failure.Cause); ok && kind == cache.FailureTransient && fetch.Detail == cache.FailureDetailRateLimited {
 				diagnostic.FailureKind = fetch.Detail
 			}
 		}
@@ -226,7 +226,7 @@ func diagnosticForError(request evidence.Request, err error, result cache.Result
 		if kind != cache.FailureNone {
 			diagnostic.FailureKind = string(kind)
 		}
-		if fetch, ok := errors.AsType[*cache.FetchError](err); ok && fetch.Detail != "" {
+		if fetch, ok := errors.AsType[*cache.FetchError](err); ok && kind == cache.FailureTransient && fetch.Detail == cache.FailureDetailRateLimited {
 			diagnostic.FailureKind = fetch.Detail
 		}
 	}
