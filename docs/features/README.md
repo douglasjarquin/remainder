@@ -16,6 +16,7 @@ The issue #4 baseline is tracked in [performance baseline](performance-baseline.
 | Grok file collection and mixed reports | Implemented; native canary unverified | [Grok source, scopes, and mixed reports](grok.md) |
 | Cursor CLI collection | Implemented; native certification is source-specific | [Cursor source, platform boundary, and fixture coverage](cursor.md) |
 | Devin file collection | Implemented; native canary verified 2026-09-21 on macOS | [Devin source, selectors, and fixture coverage](devin.md) |
+| Antigravity CLI collection | Implemented; native canary unverified | [Antigravity source, windows, and fixture coverage](antigravity.md) |
 | Compact, JSON, JSON v2, TOON, and scalar output | Implemented | Typed observations, deterministic renderers, exact selectors, versioned machine-result envelopes, and Cobra entrypoint tests in issues #3, #46, and #62 |
 | Codex remaining and pace semantics | Implemented | Per-window percentage pace with source-preserving inputs, exact scalar status, and all account/model/short constraints retained in issue #11 |
 | Cache and refresh ownership | Implemented | Issue #6 atomic observations and issue #7 cross-process success, forced-generation, and bounded failure coalescing use the same stable response lock |
