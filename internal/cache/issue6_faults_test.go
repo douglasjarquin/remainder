@@ -11,7 +11,6 @@ import (
 )
 
 func TestStore_Resolve_preservesOriginalObservationAgeWhenPresentationCacheReusesResult(t *testing.T) {
-	// Given
 	cacheReadAt := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	originalObservedAt := cacheReadAt.Add(-9 * time.Minute)
 	now := cacheReadAt
@@ -22,7 +21,6 @@ func TestStore_Resolve_preservesOriginalObservationAgeWhenPresentationCacheReuse
 	}
 	maxAge := 10 * time.Minute
 
-	// When
 	resolved, err := store.Resolve(t.Context(), binding, "acct-test", cache.Policy{Mode: cache.ModeAuto, MaxAge: maxAge}, func(context.Context) cache.FetchResult {
 		t.Fatal("fetch called for eligible source cache record")
 		return cache.FetchResult{}
@@ -37,7 +35,6 @@ func TestStore_Resolve_preservesOriginalObservationAgeWhenPresentationCacheReuse
 		t.Fatal(err)
 	}
 
-	// Then
 	if !resolved.FromCache {
 		t.Fatal("source cache result was not marked as cached")
 	}

@@ -28,7 +28,6 @@ func TestDefault_resolvesLinuxAuthFilePrecedence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			getenv := func(key string) (string, bool) {
 				switch key {
 				case "CURSOR_CLI_CONFIG":
@@ -42,10 +41,8 @@ func TestDefault_resolvesLinuxAuthFilePrecedence(t *testing.T) {
 				}
 			}
 
-			// When
 			adapter := defaultWithRuntime("linux", getenv)
 
-			// Then
 			if test.wantErr != "" {
 				_, err := adapter.CacheBinding(t.Context(), cursorRequest())
 				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
@@ -90,13 +87,10 @@ func TestAdapterAuth_rejectsUnsafeOrInvalidFiles(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			adapter := New(Options{AuthFile: test.setup(t), Endpoint: "http://127.0.0.1:1", Client: http.DefaultClient, goos: "linux", Now: func() time.Time { return fixtureNow }})
 
-			// When
 			_, err := adapter.Observe(t.Context(), cursorRequest())
 
-			// Then
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Observe() error = %v, want %q", err, test.want)
 			}
@@ -105,7 +99,6 @@ func TestAdapterAuth_rejectsUnsafeOrInvalidFiles(t *testing.T) {
 }
 
 func TestAdapterObserve_acceptsOpaqueTokenWithoutInventingExpiry(t *testing.T) {
-	// Given
 	server := fixtureServer(t, map[string]fixtureResponse{
 		"GetCurrentPeriodUsage": {bodyFile: "usage-zero.json"},
 		"GetPlanInfo":           {body: `{}`},
@@ -114,38 +107,30 @@ func TestAdapterObserve_acceptsOpaqueTokenWithoutInventingExpiry(t *testing.T) {
 	defer server.Close()
 	adapter := New(Options{AuthFile: writeAuth(t, "opaque-token"), Endpoint: server.URL, Client: server.Client(), goos: "linux", Now: func() time.Time { return fixtureNow }})
 
-	// When
 	_, err := adapter.Observe(t.Context(), cursorRequest())
-	// Then
 	if err != nil {
 		t.Fatalf("Observe() error = %v", err)
 	}
 }
 
 func TestAdapterUnsupportedOS_refusesWindowsBeforeFileOrHTTPAccess(t *testing.T) {
-	// Given
 	transport := &countingTransport{}
 	adapter := New(Options{AuthFile: writeAuth(t, "synthetic-secret"), Client: &http.Client{Transport: transport}, goos: "windows"})
 
-	// When
 	_, observeErr := adapter.Observe(t.Context(), cursorRequest())
 	_, bindingErr := adapter.CacheBinding(t.Context(), cursorRequest())
 
-	// Then
 	if !errors.Is(observeErr, ErrUnsupported) || !errors.Is(bindingErr, ErrUnsupported) || transport.calls != 0 {
 		t.Fatalf("errors/calls = %v/%v/%d", observeErr, bindingErr, transport.calls)
 	}
 }
 
 func TestAdapterCacheBinding_usesMetadataOnly(t *testing.T) {
-	// Given
 	path := writeRawAuth(t, "not JSON and synthetic-secret")
 	adapter := New(Options{AuthFile: path, goos: "linux"})
 
-	// When
 	binding, err := adapter.CacheBinding(t.Context(), cursorRequest())
 
-	// Then
 	if err != nil || binding.Provider != "cursor" || binding.Profile != "default" || binding.ResponseBoundary != "usage" || binding.SourceKind != "native_file_http" || binding.SourceName != "cursor_cli_auth_json" || binding.CredentialFingerprint == "" {
 		t.Fatalf("binding = %+v, error = %v", binding, err)
 	}
@@ -155,7 +140,6 @@ func TestAdapterCacheBinding_usesMetadataOnly(t *testing.T) {
 }
 
 func TestAuthFileMetadata_rejectsUnownedAndUnstableFiles(t *testing.T) {
-	// Given
 	uid := os.Getuid()
 	before := syntheticAuthFileInfo{size: 20, modified: fixtureNow, stat: syscall.Stat_t{Uid: uint32(uid), Dev: 1, Ino: 2}}
 	tests := []struct {
@@ -169,10 +153,8 @@ func TestAuthFileMetadata_rejectsUnownedAndUnstableFiles(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// When
 			stable := authFileStable(before, test.after, 20, uid)
 
-			// Then
 			if stable {
 				t.Fatal("authFileStable() accepted unsafe metadata")
 			}

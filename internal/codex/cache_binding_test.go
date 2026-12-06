@@ -9,7 +9,6 @@ import (
 )
 
 func TestAdapter_CacheBinding_usesMetadataWithoutParsingOAuth(t *testing.T) {
-	// Given
 	path := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(path, []byte("not OAuth JSON"), 0o600); err != nil {
 		t.Fatal(err)
@@ -17,10 +16,8 @@ func TestAdapter_CacheBinding_usesMetadataWithoutParsingOAuth(t *testing.T) {
 	adapter := New(Options{AuthFile: path})
 	request := evidence.Request{Provider: "codex", Profile: "default"}
 
-	// When
 	binding, err := adapter.CacheBinding(t.Context(), request)
 
-	// Then
 	if err != nil || binding.CredentialFingerprint == "" {
 		t.Fatalf("binding = %+v, error = %v", binding, err)
 	}
@@ -30,7 +27,6 @@ func TestAdapter_CacheBinding_usesMetadataWithoutParsingOAuth(t *testing.T) {
 }
 
 func TestAdapter_CacheBinding_changesWithSelectedAuthSource(t *testing.T) {
-	// Given
 	firstPath := filepath.Join(t.TempDir(), "auth.json")
 	secondPath := filepath.Join(t.TempDir(), "auth.json")
 	for _, path := range []string{firstPath, secondPath} {
@@ -40,11 +36,9 @@ func TestAdapter_CacheBinding_changesWithSelectedAuthSource(t *testing.T) {
 	}
 	request := evidence.Request{Provider: "codex", Profile: "default"}
 
-	// When
 	first, firstErr := New(Options{AuthFile: firstPath}).CacheBinding(t.Context(), request)
 	second, secondErr := New(Options{AuthFile: secondPath}).CacheBinding(t.Context(), request)
 
-	// Then
 	if firstErr != nil || secondErr != nil || first.CredentialFingerprint == second.CredentialFingerprint {
 		t.Fatalf("first = %+v (%v), second = %+v (%v)", first, firstErr, second, secondErr)
 	}

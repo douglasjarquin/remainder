@@ -22,7 +22,6 @@ import (
 )
 
 func TestCacheFlags_rejectIncompatiblePoliciesBeforeSourceWork(t *testing.T) {
-	// Given
 	adapter := runtimeAdapter{codex: codex.New(codex.Options{AuthFile: filepath.Join(t.TempDir(), "missing")}), newStore: func() (*cache.Store, error) {
 		t.Fatal("cache store initialized")
 		return nil, nil
@@ -38,11 +37,9 @@ func TestCacheFlags_rejectIncompatiblePoliciesBeforeSourceWork(t *testing.T) {
 
 	for _, args := range tests {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			// When
 			var stdout, stderr bytes.Buffer
 			code := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", time.Now().UTC(), adapter)
 
-			// Then
 			if code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
 				t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 			}
@@ -51,21 +48,17 @@ func TestCacheFlags_rejectIncompatiblePoliciesBeforeSourceWork(t *testing.T) {
 }
 
 func TestCacheFlags_rejectExplicitPolicyForAdapterWithoutCacheCapability(t *testing.T) {
-	// Given
 	adapter := &fixtureAdapter{observation: cacheObservation(time.Now().UTC())}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"--cache=only"}, &stdout, &stderr, "test", time.Now().UTC(), adapter)
 
-	// Then
 	if code != 2 || adapter.calls != 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "cache policy is unavailable") {
 		t.Fatalf("code = %d, calls = %d, stdout = %q, stderr = %q", code, adapter.calls, stdout.String(), stderr.String())
 	}
 }
 
 func TestStore_CachedOnly(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(authPath, []byte("malformed OAuth fixture"), 0o600); err != nil {
@@ -83,21 +76,18 @@ func TestStore_CachedOnly(t *testing.T) {
 	}
 	adapter := runtimeAdapter{codex: provider, newStore: func() (*cache.Store, error) { return store, nil }}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"value", "--cache=only", "--provider=codex", "--profile=default", "--window=weekly", "--field=remaining"}, &stdout, &stderr, "test", now, adapter)
 	weekly := stdout.String()
 	stdout.Reset()
 	secondCode := executeWithAdapterAt(t.Context(), []string{"value", "--cache=only", "--provider=codex", "--profile=default", "--window=five_hour", "--field=remaining"}, &stdout, &stderr, "test", now, adapter)
 
-	// Then
 	if code != 0 || secondCode != 0 || weekly != "80\n" || stdout.String() != "60\n" || stderr.Len() != 0 {
 		t.Fatalf("codes = %d/%d, weekly = %q, five-hour = %q, stderr = %q", code, secondCode, weekly, stdout.String(), stderr.String())
 	}
 }
 
 func TestStore_CachedOnly_whenSnapshotMissingUsesExactDiagnostic(t *testing.T) {
-	// Given
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(authPath, []byte("metadata only"), 0o600); err != nil {
 		t.Fatal(err)
@@ -105,18 +95,15 @@ func TestStore_CachedOnly_whenSnapshotMissingUsesExactDiagnostic(t *testing.T) {
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{})
 	adapter := runtimeAdapter{codex: codex.New(codex.Options{AuthFile: authPath}), newStore: func() (*cache.Store, error) { return store, nil }}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"--cache=only", "--provider=codex", "--profile=default"}, &stdout, &stderr, "test", time.Now().UTC(), adapter)
 
-	// Then
 	if code != 1 || stdout.Len() != 0 || stderr.String() != "remainder: cached provider evidence is unavailable\n" {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 }
 
 func TestStore_CachedOnly_preservesSelectionErrors(t *testing.T) {
-	// Given
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(authPath, []byte("metadata only"), 0o600); err != nil {
 		t.Fatal(err)
@@ -131,11 +118,9 @@ func TestStore_CachedOnly_preservesSelectionErrors(t *testing.T) {
 
 	for _, args := range tests {
 		t.Run(strings.Join(args, "_"), func(t *testing.T) {
-			// When
 			var stdout, stderr bytes.Buffer
 			code := executeWithAdapterAt(t.Context(), args, &stdout, &stderr, "test", time.Now().UTC(), adapter)
 
-			// Then
 			if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), evidence.ErrInvalidSelection.Error()) {
 				t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 			}
@@ -144,7 +129,6 @@ func TestStore_CachedOnly_preservesSelectionErrors(t *testing.T) {
 }
 
 func TestStore_StaleFallback_remainsStaleUnderFreshnessPolicy(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	authPath := writeCLIAuth(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -162,18 +146,15 @@ func TestStore_StaleFallback_remainsStaleUnderFreshnessPolicy(t *testing.T) {
 	}
 	adapter := runtimeAdapter{codex: provider, newStore: func() (*cache.Store, error) { return store, nil }}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default", "--max-age=1s", "--stale-on-error", "--freshness=fresh"}, &stdout, &stderr, "test", now, adapter)
 
-	// Then
 	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), evidence.ErrStale.Error()) {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 	}
 }
 
 func TestStore_WriteUnavailable_emitsOneSanitizedWarningWithLiveResult(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":40,"limit_window_seconds":18000}}}`)
@@ -184,11 +165,9 @@ func TestStore_WriteUnavailable_emitsOneSanitizedWarningWithLiveResult(t *testin
 		return nil, errors.New("/Users/example/private-cache")
 	}}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapterAt(t.Context(), []string{"--provider=codex", "--profile=default"}, &stdout, &stderr, "test", now, adapter)
 
-	// Then
 	wantWarning := "remainder: warning: cache storage is unavailable; live collection bypasses caching\n"
 	if code != 0 || stdout.Len() == 0 || stderr.String() != wantWarning {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
@@ -196,7 +175,6 @@ func TestStore_WriteUnavailable_emitsOneSanitizedWarningWithLiveResult(t *testin
 }
 
 func TestStore_WriteUnavailable_warningDoesNotClaimLiveResultOnFailure(t *testing.T) {
-	// Given
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(authPath, []byte("malformed OAuth fixture"), 0o600); err != nil {
 		t.Fatal(err)
@@ -206,11 +184,9 @@ func TestStore_WriteUnavailable_warningDoesNotClaimLiveResultOnFailure(t *testin
 		return nil, errors.New("cache unavailable")
 	}}
 
-	// When
 	var stdout, stderr bytes.Buffer
 	code := executeWithAdapter(t.Context(), []string{"--provider=codex", "--profile=default"}, &stdout, &stderr, "test", adapter)
 
-	// Then
 	wantWarning := "remainder: warning: cache storage is unavailable; live collection bypasses caching\n"
 	if code != 1 || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), wantWarning) || !strings.Contains(stderr.String(), "authentication file is malformed") || strings.Contains(stderr.String(), "Usage:") {
 		t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
@@ -230,7 +206,6 @@ func TestExecute_CacheWaitTimeout_returnsUnavailableExit(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 			authPath := filepath.Join(t.TempDir(), "auth.json")
 			if err := os.WriteFile(authPath, []byte("malformed OAuth fixture"), 0o600); err != nil {
@@ -265,11 +240,9 @@ func TestExecute_CacheWaitTimeout_returnsUnavailableExit(t *testing.T) {
 				defer timer.Stop()
 			}
 
-			// When
 			var stdout, stderr bytes.Buffer
 			code := executeWithAdapterAt(ctx, []string{"--provider=codex", "--profile=default"}, &stdout, &stderr, "test", now, adapter)
 
-			// Then
 			if code != test.wantCode || stdout.Len() != 0 {
 				t.Fatalf("code = %d, stdout = %q, stderr = %q", code, stdout.String(), stderr.String())
 			}
@@ -278,7 +251,6 @@ func TestExecute_CacheWaitTimeout_returnsUnavailableExit(t *testing.T) {
 }
 
 func TestCodexCacheProcessEntryPoint_reusesSnapshotAcrossCobraRuns(t *testing.T) {
-	// Given
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -296,17 +268,14 @@ func TestCodexCacheProcessEntryPoint_reusesSnapshotAcrossCobraRuns(t *testing.T)
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
-	// When
 	err := command.Run()
 
-	// Then
 	if err != nil || stdout.String() != "60\n60\n" || stderr.Len() != 0 || requests.Load() != 1 {
 		t.Fatalf("error = %v, stdout = %q, stderr = %q, requests = %d", err, stdout.String(), stderr.String(), requests.Load())
 	}
 }
 
 func TestRuntimeCache_writesNormalizedProviderObservation(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"primary_window":{"used_percent":40,"limit_window_seconds":18000}}}`)
@@ -316,10 +285,8 @@ func TestRuntimeCache_writesNormalizedProviderObservation(t *testing.T) {
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	adapter := runtimeAdapter{codex: provider, newStore: func() (*cache.Store, error) { return store, nil }}
 
-	// When
 	result, err := adapter.ObserveWithCache(t.Context(), evidence.Request{Provider: "codex", Profile: "default"}, cache.Policy{Mode: cache.ModeAuto, MaxAge: 5 * time.Second})
 
-	// Then
 	if err != nil || result.CacheError != nil {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}

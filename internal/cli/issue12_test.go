@@ -19,7 +19,6 @@ import (
 )
 
 func TestSkillFrontmatter_declaresNativeRemainderIdentity(t *testing.T) {
-	// Given
 	skill, err := os.ReadFile(filepath.Join("..", "..", "skills", "remainder", "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -36,17 +35,14 @@ func TestSkillFrontmatter_declaresNativeRemainderIdentity(t *testing.T) {
 		}
 	}
 
-	// When
 	name, description := fields["name"], fields["description"]
 
-	// Then
 	if name != "remainder" || description == "" {
 		t.Fatalf("frontmatter identity: name=%q description=%q", name, description)
 	}
 }
 
 func TestSkillExamples_runThroughCompiledCobraFixture(t *testing.T) {
-	// Given
 	repositoryRoot := filepath.Join("..", "..")
 	examples, err := os.ReadFile(filepath.Join(repositoryRoot, "skills", "remainder", "references", "examples.md"))
 	if err != nil {
@@ -59,10 +55,8 @@ func TestSkillExamples_runThroughCompiledCobraFixture(t *testing.T) {
 	var requests atomic.Int64
 	server := newSkillFixtureServer(t, &requests)
 
-	// When
 	stdout, stderr, err := runSkillScript(t, repositoryRoot, script, server.URL)
 
-	// Then
 	if err != nil || stderr != "" {
 		t.Fatalf("examples: err=%v stdout=%q stderr=%q", err, stdout, stderr)
 	}
@@ -106,7 +100,6 @@ func TestSkillExamples_runThroughCompiledCobraFixture(t *testing.T) {
 }
 
 func TestSkillPinchosExample_runsAloneOnFirstPoll(t *testing.T) {
-	// Given
 	repositoryRoot := filepath.Join("..", "..")
 	examples, err := os.ReadFile(filepath.Join(repositoryRoot, "skills", "remainder", "references", "examples.md"))
 	if err != nil {
@@ -119,10 +112,8 @@ func TestSkillPinchosExample_runsAloneOnFirstPoll(t *testing.T) {
 	var requests atomic.Int64
 	server := newSkillFixtureServer(t, &requests)
 
-	// When
 	stdout, stderr, err := runSkillScript(t, repositoryRoot, script, server.URL)
 
-	// Then
 	if err != nil || stdout != "42\n42\n" || stderr != "" || requests.Load() != 1 {
 		t.Fatalf("direct Pinchos example: err=%v stdout=%q stderr=%q requests=%d", err, stdout, stderr, requests.Load())
 	}

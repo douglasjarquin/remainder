@@ -30,13 +30,10 @@ func TestWithPace_classifiesPercentReserveAtThresholds(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			observation := paceObservation(observedAt, evidence.FreshFresh, "weekly", evidence.ScopeAccount, percentValue(test.remaining), &resetAt, &duration)
 
-			// When
 			got := evidence.WithPace(observation, observedAt)
 
-			// Then
 			pace := got.Windows[0].Pace
 			if pace == nil || pace.Status != test.want || pace.ReservePercentPoints == nil || pace.ReservePercentPoints.String() != test.reserve {
 				t.Fatalf("pace = %#v, want status=%q reserve=%s", pace, test.want, test.reserve)
@@ -70,13 +67,10 @@ func TestWithPace_reportsUnknownWithoutSufficientCurrentEvidence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			observation := paceObservation(observedAt, test.freshness, "weekly", evidence.ScopeAccount, test.remaining, test.reset, test.duration)
 
-			// When
 			got := evidence.WithPace(observation, test.evaluatedAt)
 
-			// Then
 			pace := got.Windows[0].Pace
 			if pace == nil || pace.Status != evidence.PaceUnknown || pace.Reason != test.wantReason || pace.TimeRemainingPercent != nil || pace.ReservePercentPoints != nil {
 				t.Fatalf("pace = %#v, want unknown reason %q", pace, test.wantReason)
@@ -93,7 +87,6 @@ func TestWithPace_reportsUnknownWithoutSufficientCurrentEvidence(t *testing.T) {
 }
 
 func TestWithPace_preservesScopedConstraintsAndScalarAmbiguity(t *testing.T) {
-	// Given
 	observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	resetAt := observedAt.Add(12 * time.Hour)
 	duration := 24 * time.Hour
@@ -101,29 +94,24 @@ func TestWithPace_preservesScopedConstraintsAndScalarAmbiguity(t *testing.T) {
 	model := paceObservation(observedAt, evidence.FreshFresh, "model_gpt_weekly", evidence.ScopeModel, percentValue("80"), &resetAt, &duration).Windows[0]
 	observation.Windows = append(observation.Windows, model)
 
-	// When
 	derived := evidence.WithPace(observation, observedAt)
 	_, ambiguous := evidence.SelectValue(derived, evidence.ValueRequest{Provider: "codex", Profile: "default", Field: evidence.FieldPace}, evidence.FreshAny)
 	selected, selectedErr := evidence.SelectValue(derived, evidence.ValueRequest{Provider: "codex", Profile: "default", Window: "model_gpt_weekly", Scope: evidence.ScopeModel, Field: evidence.FieldPace}, evidence.FreshAny)
 
-	// Then
 	if !errors.Is(ambiguous, evidence.ErrAmbiguous) || selectedErr != nil || selected != "behind\n" || len(derived.Windows) != 2 {
 		t.Fatalf("ambiguous=%v selected=%q selectedErr=%v windows=%d", ambiguous, selected, selectedErr, len(derived.Windows))
 	}
 }
 
 func TestWithPace_JSONGoldenPreservesCalculationProvenance(t *testing.T) {
-	// Given
 	observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	resetAt := observedAt.Add(12 * time.Hour)
 	duration := 24 * time.Hour
 	derived := evidence.WithPace(paceObservation(observedAt, evidence.FreshFresh, "weekly", evidence.ScopeAccount, percentValue("42"), &resetAt, &duration), observedAt)
 
-	// When
 	encoded, err := evidence.RenderJSON(derived)
 	parsed, parseErr := evidence.ParseJSON(encoded)
 
-	// Then
 	wantPace := `"pace":{"status":"ahead","calculation":"uniform_percent_reserve_v1","calculated_at":"2026-03-08T12:00:00Z","inputs":{"observed_at":"2026-03-08T12:00:00Z","remaining":{"state":"defined","amount":42},"reset_at":"2026-03-09T00:00:00Z","duration":"24h0m0s"},"time_remaining_percent":50,"reserve_percent_points":-8}`
 	if err != nil || parseErr != nil || !strings.Contains(string(encoded), wantPace) || parsed.Windows[0].Pace == nil {
 		t.Fatalf("RenderJSON=%s err=%v parseErr=%v parsedPace=%#v", encoded, err, parseErr, parsed.Windows[0].Pace)
@@ -131,7 +119,6 @@ func TestWithPace_JSONGoldenPreservesCalculationProvenance(t *testing.T) {
 }
 
 func TestParseJSON_rejectsFabricatedKnownPace(t *testing.T) {
-	// Given
 	observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	resetAt := observedAt.Add(12 * time.Hour)
 	duration := 24 * time.Hour
@@ -160,10 +147,8 @@ func TestParseJSON_rejectsFabricatedKnownPace(t *testing.T) {
 				t.Fatalf("fixture replacement %q was not applied", test.old)
 			}
 
-			// When
 			_, err := evidence.ParseJSON([]byte(malformed))
 
-			// Then
 			if !errors.Is(err, evidence.ErrInvalidObservation) {
 				t.Fatalf("ParseJSON() error = %v, want ErrInvalidObservation", err)
 			}
@@ -172,7 +157,6 @@ func TestParseJSON_rejectsFabricatedKnownPace(t *testing.T) {
 }
 
 func TestParseJSON_rejectsUnknownPaceFromDifferentObservation(t *testing.T) {
-	// Given
 	observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	duration := 24 * time.Hour
 	derived := evidence.WithPace(paceObservation(observedAt, evidence.FreshFresh, "weekly", evidence.ScopeAccount, percentValue("42"), nil, &duration), observedAt)
@@ -182,17 +166,14 @@ func TestParseJSON_rejectsUnknownPaceFromDifferentObservation(t *testing.T) {
 	}
 	malformed := strings.Replace(string(valid), `"inputs":{"observed_at":"2026-03-08T12:00:00Z"`, `"inputs":{"observed_at":"2026-03-08T11:00:00Z"`, 1)
 
-	// When
 	_, err = evidence.ParseJSON([]byte(malformed))
 
-	// Then
 	if !errors.Is(err, evidence.ErrInvalidObservation) {
 		t.Fatalf("ParseJSON() error = %v, want ErrInvalidObservation", err)
 	}
 }
 
 func TestParseJSON_acceptsEquivalentKnownPaceNumberSpellings(t *testing.T) {
-	// Given
 	observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	resetAt := observedAt.Add(12 * time.Hour)
 	duration := 24 * time.Hour
@@ -204,9 +185,7 @@ func TestParseJSON_acceptsEquivalentKnownPaceNumberSpellings(t *testing.T) {
 	equivalent = strings.Replace(equivalent, `"time_remaining_percent":50`, `"time_remaining_percent":50.0`, 1)
 	equivalent = strings.Replace(equivalent, `"reserve_percent_points":-8`, `"reserve_percent_points":-8.0`, 1)
 
-	// When
 	_, err = evidence.ParseJSON([]byte(equivalent))
-	// Then
 	if err != nil {
 		t.Fatalf("ParseJSON() error = %v", err)
 	}
@@ -219,16 +198,13 @@ func FuzzWithPace_classificationMatchesReserve(f *testing.F) {
 		if math.IsNaN(remaining) || math.IsInf(remaining, 0) || remaining < 0 || remaining > 100 || remainingSeconds <= 0 || durationSeconds <= 0 || remainingSeconds > durationSeconds || durationSeconds > 315360000 {
 			t.Skip()
 		}
-		// Given
 		observedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 		resetAt := observedAt.Add(time.Duration(remainingSeconds) * time.Second)
 		duration := time.Duration(durationSeconds) * time.Second
 		value := percentValue(strconv.FormatFloat(remaining, 'f', -1, 64))
 
-		// When
 		pace := evidence.WithPace(paceObservation(observedAt, evidence.FreshFresh, "weekly", evidence.ScopeAccount, value, &resetAt, &duration), observedAt).Windows[0].Pace
 
-		// Then
 		reserve := remaining - 100*float64(remainingSeconds)/float64(durationSeconds)
 		want := evidence.PaceOnPace
 		if reserve < -1 {

@@ -17,6 +17,8 @@ fi
 GOPROXY=off go vet ./...
 GOPROXY=off go test -race -shuffle=on -count=1 ./...
 GOPROXY=off ./scripts/check-dependencies.sh
+./mise-tasks/check-test-comments
+./mise-tasks/check-test-comments --self-test
 PYTHONDONTWRITEBYTECODE=1 mise exec python@3.13.5 -- python .agents/skills/evidence/scripts/test_redaction.py
 
 build_dir=$(mktemp -d)

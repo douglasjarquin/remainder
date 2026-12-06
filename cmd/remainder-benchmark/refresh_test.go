@@ -22,12 +22,9 @@ func TestControlledRefreshRun_recordsProviderSamplesAndSummaries(t *testing.T) {
 		{provider: "grok", requests: 1},
 	} {
 		t.Run(test.provider, func(t *testing.T) {
-			// Given
 			const samples = 2
 
-			// When
 			result, err := runControlledRefresh(helper, test.provider, samples, nil)
-			// Then
 			if err != nil {
 				t.Fatal(err)
 			}

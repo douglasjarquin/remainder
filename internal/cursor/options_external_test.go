@@ -11,7 +11,6 @@ import (
 )
 
 func TestOptions_exposesOnlyFixtureDependencies(t *testing.T) {
-	// Given
 	options := cursor.Options{
 		AuthFile:   "synthetic-auth.json",
 		ConfigFile: "synthetic-config.json",
@@ -24,10 +23,8 @@ func TestOptions_exposesOnlyFixtureDependencies(t *testing.T) {
 		Now:      func() time.Time { return time.Unix(1, 0) },
 	}
 
-	// When
 	_ = cursor.New(options)
 
-	// Then
 	typeOfOptions := reflect.TypeFor[cursor.Options]()
 	if _, exposed := typeOfOptions.FieldByName("GOOS"); exposed {
 		t.Fatal("Options exposes an operating-system override")
