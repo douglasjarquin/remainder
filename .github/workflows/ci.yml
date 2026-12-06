@@ -33,6 +33,10 @@ jobs:
         run: |
           ./mise-tasks/check-javascript-family
           ./mise-tasks/check-javascript-family --self-test
+      - name: Check source numbers
+        run: |
+          ./mise-tasks/check-source-number
+          ./mise-tasks/check-source-number --self-test
       - name: Test
         run: GOPROXY=off go test -race -shuffle=on -count=1 ./...
       - name: Build release-like binary
