@@ -173,7 +173,6 @@ func validControlState(state ControlState) bool {
 	return state == ControlUnknown || state == ControlTrue || state == ControlFalse
 }
 
-// Valid reports whether all persisted control states are bounded.
 func (c *AvailabilityControls) Valid() bool {
 	if c == nil {
 		return true

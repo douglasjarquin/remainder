@@ -166,7 +166,6 @@ func TestExecuteJSONV2_ClaudeKeychainRotationAndProfileAccountChangeStayUnknown(
 			},
 		}).WithKeychainPrompt(),
 	}
-	// Use one store root for the whole scenario.
 	root := filepath.Join(t.TempDir(), "cache")
 	adapter.newStore = func() (*cache.Store, error) {
 		return cache.New(root, cache.Options{Now: func() time.Time { return now }}), nil

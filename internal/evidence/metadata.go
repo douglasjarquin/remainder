@@ -11,10 +11,6 @@ func serializedMetadataString(value string) bool {
 	return len(value) <= MaxSerializedMetadataStringBytes
 }
 
-// SanitizeWindowMetadataForSerialization returns a copy using the single
-// pre-serialization bounds policy shared by live JSON v2 rendering and cache
-// sidecar persistence. Only over-limit optional identifier values are omitted;
-// contradictory or partially bounded relationships fall back to unknown.
 func SanitizeWindowMetadataForSerialization(metadata *WindowMetadata) *WindowMetadata {
 	if metadata == nil {
 		return nil
