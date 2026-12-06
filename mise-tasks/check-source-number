@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+
+legacy='internal/codex/source.go'
+pattern='^type sourceNumber float64([[:space:]]|$)'
+
+check_root() {
+	root=$1
+	violations=$(mktemp)
+	: >"$violations"
+	find "$root" -type f -name '*.go' ! -path "$root/.git/*" |
+		while IFS= read -r path; do
+			rel=${path#"$root"/}
+			if [ "$rel" = "$legacy" ]; then
+				continue
+			fi
+			if grep -q -E "$pattern" "$path"; then
+				printf '%s\n' "$rel" >>"$violations"
+			fi
+		done
+	legacy_count=0
+	if [ -f "$root/$legacy" ]; then
+		legacy_count=$(grep -c -E "$pattern" "$root/$legacy" || true)
+	fi
+	if [ "$legacy_count" -gt 1 ]; then
+		printf '%s\n' "$legacy" >>"$violations"
+	fi
+	if [ -s "$violations" ]; then
+		while IFS= read -r rel; do
+			printf 'source numbers must not be declared as float64: %s\n' "$rel" >&2
+		done <"$violations"
+		printf 'Classify sign, range, and sentinels from the decimal significand and power before any float64 conversion, as internal/devin.parseSourceNumber does.\n' >&2
+		printf 'Do not add another type sourceNumber float64.\n' >&2
+		rm -f "$violations"
+		return 1
+	fi
+	rm -f "$violations"
+	return 0
+}
+
+self_test() {
+	repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+	good=$tmp/good
+	mkdir -p "$good/internal/codex" "$good/internal/devin"
+	cp "$repo/internal/codex/source.go" "$good/internal/codex/source.go"
+	printf 'package devin\n\ntype sourceNumber struct {\n\tvalue float64\n}\n' >"$good/internal/devin/source.go"
+	if ! check_root "$good"; then
+		printf 'self-test: the current codex declaration and the devin struct were rejected\n' >&2
+		exit 1
+	fi
+
+	reverted=$tmp/reverted
+	mkdir -p "$reverted/internal/codex" "$reverted/internal/devin"
+	cp "$repo/internal/codex/source.go" "$reverted/internal/codex/source.go"
+	printf 'package devin\n\ntype sourceNumber float64\n' >"$reverted/internal/devin/source.go"
+	err=$reverted/stderr
+	if check_root "$reverted" 2>"$err"; then
+		printf 'self-test: the reverted devin float64 sourceNumber was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'source numbers must not be declared as float64: internal/devin/source.go' "$err" ||
+		! grep -q 'as internal/devin.parseSourceNumber does.' "$err"; then
+		printf 'self-test: rejection did not name the devin file and parseSourceNumber\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ $# -gt 0 ]; then
+	root=$1
+fi
+check_root "$root"
