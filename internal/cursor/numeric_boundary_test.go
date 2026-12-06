@@ -12,7 +12,6 @@ import (
 func TestAdapterObserve_rejectsQuotedNonJSONNumbers(t *testing.T) {
 	for _, raw := range []string{`"0x1p2"`, `"1_000"`, `".5"`} {
 		t.Run(raw, func(t *testing.T) {
-			// Given
 			server := fixtureServer(t, map[string]fixtureResponse{
 				"GetCurrentPeriodUsage": {body: fmt.Sprintf(`{"planUsage":{"totalPercentUsed":%s}}`, raw)},
 				"GetPlanInfo":           {body: `{}`},
@@ -20,10 +19,8 @@ func TestAdapterObserve_rejectsQuotedNonJSONNumbers(t *testing.T) {
 			})
 			defer server.Close()
 
-			// When
 			_, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
 
-			// Then
 			if err == nil {
 				t.Fatalf("Observe() accepted non-JSON number %s", raw)
 			}
@@ -41,7 +38,6 @@ func TestAdapterObserve_preservesPaidAmountPrecision(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			server := fixtureServer(t, map[string]fixtureResponse{
 				"GetCurrentPeriodUsage": {body: fmt.Sprintf(`{"spendLimitUsage":{"individualLimit":%q}}`, test.raw)},
 				"GetPlanInfo":           {body: `{}`},
@@ -49,9 +45,7 @@ func TestAdapterObserve_preservesPaidAmountPrecision(t *testing.T) {
 			})
 			defer server.Close()
 
-			// When
 			observation, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
-			// Then
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -63,7 +57,6 @@ func TestAdapterObserve_preservesPaidAmountPrecision(t *testing.T) {
 func TestAdapterObserve_rejectsQuotedNonJSONTimestamps(t *testing.T) {
 	for _, raw := range []string{"0x1p2", "1_000", ".5"} {
 		t.Run(raw, func(t *testing.T) {
-			// Given
 			server := fixtureServer(t, map[string]fixtureResponse{
 				"GetCurrentPeriodUsage": {body: fmt.Sprintf(`{"billingCycleStart":%q,"planUsage":{"totalPercentUsed":25}}`, raw)},
 				"GetPlanInfo":           {body: `{}`},
@@ -71,9 +64,7 @@ func TestAdapterObserve_rejectsQuotedNonJSONTimestamps(t *testing.T) {
 			})
 			defer server.Close()
 
-			// When
 			_, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
-			// Then
 			if err == nil {
 				t.Fatalf("Observe() accepted non-JSON timestamp %q", raw)
 			}
@@ -82,7 +73,6 @@ func TestAdapterObserve_rejectsQuotedNonJSONTimestamps(t *testing.T) {
 }
 
 func TestAdapterObserve_omitsUnrepresentableCycleDuration(t *testing.T) {
-	// Given
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch rpcPath := r.URL.Path; rpcPath {
 		case "/aiserver.v1.DashboardService/GetCurrentPeriodUsage":
@@ -93,9 +83,7 @@ func TestAdapterObserve_omitsUnrepresentableCycleDuration(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// When
 	observation, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,6 @@ import (
 )
 
 func TestStore_CachedOnly_doesNotWaitForHeldRefreshLock(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }, LockWait: time.Second})
 	binding := testBinding()
@@ -35,20 +34,17 @@ func TestStore_CachedOnly_doesNotWaitForHeldRefreshLock(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 
-	// When
 	result, err := store.Resolve(ctx, binding, "", cache.Policy{Mode: cache.ModeOnly, MaxAge: time.Second}, func(context.Context) cache.FetchResult {
 		t.Fatal("fetch called")
 		return cache.FetchResult{}
 	})
 
-	// Then
 	if err != nil || !result.FromCache {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
 }
 
 func TestStore_KilledWriter_releasesKernelLock(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }, LockWait: time.Second})
 	binding := testBinding()
@@ -76,12 +72,10 @@ func TestStore_KilledWriter_releasesKernelLock(t *testing.T) {
 		t.Fatal("killed helper exited successfully")
 	}
 
-	// When
 	result, err := store.Resolve(t.Context(), binding, "", cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Minute, Refresh: true}, func(context.Context) cache.FetchResult {
 		return cache.FetchResult{Observation: testObservation(now)}
 	})
 
-	// Then
 	if err != nil || result.Generation == "" || !result.Observation.ObservedAt.Equal(now) {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}
@@ -91,7 +85,6 @@ func TestStore_KilledWriter_releasesKernelLock(t *testing.T) {
 }
 
 func TestStore_LockDeadline_boundsRefreshWithoutFetching(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }, LockWait: 20 * time.Millisecond})
 	binding := testBinding()
@@ -109,20 +102,17 @@ func TestStore_LockDeadline_boundsRefreshWithoutFetching(t *testing.T) {
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	fetches := 0
 
-	// When
 	_, err = store.Resolve(t.Context(), binding, "", cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Second}, func(context.Context) cache.FetchResult {
 		fetches++
 		return cache.FetchResult{}
 	})
 
-	// Then
 	if !errors.Is(err, cache.ErrLockTimeout) || fetches != 0 {
 		t.Fatalf("error = %v, fetches = %d", err, fetches)
 	}
 }
 
 func TestStore_CanceledWaiter_releasesOnlyItsResources(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }, LockWait: time.Second})
 	binding := testBinding()
@@ -141,7 +131,6 @@ func TestStore_CanceledWaiter_releasesOnlyItsResources(t *testing.T) {
 	cancel()
 	fetches := 0
 
-	// When
 	_, err = store.Resolve(ctx, binding, "", cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Second}, func(context.Context) cache.FetchResult {
 		fetches++
 		return cache.FetchResult{}
@@ -157,7 +146,6 @@ func TestStore_CanceledWaiter_releasesOnlyItsResources(t *testing.T) {
 		return cache.FetchResult{Observation: testObservation(now)}
 	})
 
-	// Then
 	if !errors.Is(err, context.Canceled) || retryErr != nil || result.Generation == "" || fetches != 1 {
 		t.Fatalf("canceled error = %v, retry = %+v/%v, fetches = %d", err, result, retryErr, fetches)
 	}

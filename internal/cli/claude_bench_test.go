@@ -17,7 +17,6 @@ import (
 )
 
 func TestClaudeProcessEntryPoint_readsControlledTLSSources(t *testing.T) {
-	// Given
 	var profileRequests, usageRequests atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -56,10 +55,8 @@ func TestClaudeProcessEntryPoint_readsControlledTLSSources(t *testing.T) {
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
-	// When
 	err := command.Run()
 
-	// Then
 	if err != nil || stdout.String() != "60\n" || stderr.Len() != 0 {
 		t.Fatalf("process result: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 	}
@@ -70,7 +67,6 @@ func TestClaudeProcessEntryPoint_readsControlledTLSSources(t *testing.T) {
 }
 
 func BenchmarkExecuteClaudeControlledRefresh(b *testing.B) {
-	// Given
 	var requests atomic.Int64
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
@@ -91,7 +87,6 @@ func BenchmarkExecuteClaudeControlledRefresh(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 
-	// When
 	for b.Loop() {
 		stdout.Reset()
 		stderr.Reset()
@@ -99,7 +94,6 @@ func BenchmarkExecuteClaudeControlledRefresh(b *testing.B) {
 	}
 	b.StopTimer()
 
-	// Then
 	b.ReportMetric(float64(requests.Load())/float64(b.N), "requests/op")
 	if code != 0 || stdout.String() != "60\n" || stderr.Len() != 0 || requests.Load() != 2*int64(b.N) {
 		b.Fatalf("result: code=%d stdout=%q stderr=%q requests=%d iterations=%d", code, stdout.String(), stderr.String(), requests.Load(), b.N)

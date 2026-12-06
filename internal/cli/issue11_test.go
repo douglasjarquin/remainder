@@ -19,7 +19,6 @@ import (
 )
 
 func TestExecuteWithCodexAdapter_calculatesPaceAfterControlledCollection(t *testing.T) {
-	// Given
 	requestStarted := make(chan struct{})
 	releaseResponse := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -37,13 +36,11 @@ func TestExecuteWithCodexAdapter_calculatesPaceAfterControlledCollection(t *test
 	})
 	<-requestStarted
 
-	// When
 	close(releaseResponse)
 	code := <-result
 	workers.Wait()
 	observation, err := evidence.ParseJSON(stdout.Bytes())
 
-	// Then
 	if code != 0 || err != nil || stderr.Len() != 0 || len(observation.Windows) != 2 {
 		t.Fatalf("result: code=%d parseErr=%v stderr=%q windows=%d", code, err, stderr.String(), len(observation.Windows))
 	}
@@ -54,7 +51,6 @@ func TestExecuteWithCodexAdapter_calculatesPaceAfterControlledCollection(t *test
 }
 
 func TestExecuteWithAdapterAt_marksFutureObservationPaceUnknown(t *testing.T) {
-	// Given
 	evaluatedAt := time.Date(2026, time.March, 8, 12, 0, 0, 0, time.UTC)
 	observedAt := evaluatedAt.Add(time.Minute)
 	resetAt := observedAt.Add(7 * 24 * time.Hour)
@@ -80,11 +76,9 @@ func TestExecuteWithAdapterAt_marksFutureObservationPaceUnknown(t *testing.T) {
 	}}
 	var stdout, stderr bytes.Buffer
 
-	// When
 	code := ExecuteWithAdapterAt(t.Context(), []string{"--provider", "codex", "--profile", "default", "--format", "json"}, &stdout, &stderr, "test", evaluatedAt, adapter)
 	observation, err := evidence.ParseJSON(stdout.Bytes())
 
-	// Then
 	pace := observation.Windows[0].Pace
 	if code != 0 || err != nil || stderr.Len() != 0 || pace == nil || pace.Status != evidence.PaceUnknown || pace.Reason != "future_observation" {
 		t.Fatalf("result: code=%d parseErr=%v stderr=%q pace=%#v", code, err, stderr.String(), pace)
@@ -92,7 +86,6 @@ func TestExecuteWithAdapterAt_marksFutureObservationPaceUnknown(t *testing.T) {
 }
 
 func TestStore_CachedOnly_supportsRemainingAndPaceFromOneObservation(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	authPath := filepath.Join(t.TempDir(), "auth.json")
 	if err := os.WriteFile(authPath, []byte("malformed OAuth fixture"), 0o600); err != nil {
@@ -116,19 +109,16 @@ func TestStore_CachedOnly_supportsRemainingAndPaceFromOneObservation(t *testing.
 	}
 	adapter := runtimeAdapter{codex: provider, newStore: func() (*cache.Store, error) { return store, nil }}
 
-	// When
 	var remainingOut, paceOut, stderr bytes.Buffer
 	remainingCode := executeWithAdapterAt(t.Context(), []string{"value", "--cache=only", "--provider=codex", "--profile=default", "--window=weekly", "--field=remaining"}, &remainingOut, &stderr, "test", now, adapter)
 	paceCode := executeWithAdapterAt(t.Context(), []string{"value", "--cache=only", "--provider=codex", "--profile=default", "--window=weekly", "--field=pace"}, &paceOut, &stderr, "test", now, adapter)
 
-	// Then
 	if remainingCode != 0 || paceCode != 0 || remainingOut.String() != "80\n" || paceOut.String() != "ahead\n" || stderr.Len() != 0 {
 		t.Fatalf("codes = %d/%d, remaining = %q, pace = %q, stderr = %q", remainingCode, paceCode, remainingOut.String(), paceOut.String(), stderr.String())
 	}
 }
 
 func TestCodexPaceProcessEntryPoint_emitsWeeklyPaceFromControlledSource(t *testing.T) {
-	// Given
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"account_id":"acct-test","rate_limit":{"secondary_window":{"used_percent":58,"limit_window_seconds":604800,"reset_after_seconds":604800}}}`)
 	}))
@@ -139,10 +129,8 @@ func TestCodexPaceProcessEntryPoint_emitsWeeklyPaceFromControlledSource(t *testi
 	command.Stdout = &stdout
 	command.Stderr = &stderr
 
-	// When
 	err := command.Run()
 
-	// Then
 	if err != nil || stdout.String() != "ahead\n" || stderr.Len() != 0 {
 		t.Fatalf("process result: err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
 	}

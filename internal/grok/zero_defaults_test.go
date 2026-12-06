@@ -10,7 +10,6 @@ import (
 )
 
 func TestAdapterObserve_defaultsOmittedProtoScalarsWhenCycleIsValid(t *testing.T) {
-	// Given
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-7 * 24 * time.Hour)
 	reset := now.Add(24 * time.Hour)
@@ -19,9 +18,7 @@ func TestAdapterObserve_defaultsOmittedProtoScalarsWhenCycleIsValid(t *testing.T
 		writeQuota(w, nativeOmittedScalarPayload(start, reset))
 	}, path, now)
 
-	// When
 	observation, err := adapter.Observe(t.Context(), request())
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +43,6 @@ func TestAdapterObserve_defaultsOmittedProtoScalarsWhenCycleIsValid(t *testing.T
 }
 
 func TestAdapterObserve_defaultsOmittedProductKindAndUsageWhenCycleIsValid(t *testing.T) {
-	// Given
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-7 * 24 * time.Hour)
 	reset := now.Add(24 * time.Hour)
@@ -55,9 +51,7 @@ func TestAdapterObserve_defaultsOmittedProductKindAndUsageWhenCycleIsValid(t *te
 		writeQuota(w, omittedProductPayload(start, reset))
 	}, path, now)
 
-	// When
 	observation, err := adapter.Observe(t.Context(), request())
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +70,6 @@ func TestAdapterObserve_defaultsOmittedProductKindAndUsageWhenCycleIsValid(t *te
 }
 
 func TestAdapterObserve_preservesExplicitScalarValues(t *testing.T) {
-	// Given
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-7 * 24 * time.Hour)
 	reset := now.Add(24 * time.Hour)
@@ -87,9 +80,7 @@ func TestAdapterObserve_preservesExplicitScalarValues(t *testing.T) {
 		writeQuota(w, quotaPayload(&shared, []productFixture{{kind: 4, used: &used}}, 2, start, reset, &prepaid))
 	}, path, now)
 
-	// When
 	observation, err := adapter.Observe(t.Context(), request())
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,16 +100,13 @@ func TestAdapterObserve_preservesExplicitScalarValues(t *testing.T) {
 }
 
 func TestAdapterObserve_keepsMissingUsageUnknownWithoutValidCycle(t *testing.T) {
-	// Given
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	path := authPath(t, "grok.com", "missing-usage-session", "", "", "")
 	adapter, _ := testAdapter(t, func(w http.ResponseWriter, _ *http.Request) {
 		writeQuota(w, quotaPayload(nil, []productFixture{{kind: 4}}, 0, time.Time{}, time.Time{}, nil))
 	}, path, now)
 
-	// When
 	observation, err := adapter.Observe(t.Context(), request())
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,16 +132,13 @@ func TestAdapterObserve_rejectsInvalidScalarEncodings(t *testing.T) {
 		{"out_of_range", bytesField(1, append(fixed32Field(1, math.Float32bits(101)), cyclePayload(start, reset)...))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			path := authPath(t, "grok.com", "invalid-scalar-session", "", "", "")
 			adapter, _ := testAdapter(t, func(w http.ResponseWriter, _ *http.Request) {
 				writeQuota(w, test.payload)
 			}, path, now)
 
-			// When
 			_, err := adapter.Observe(t.Context(), request())
 
-			// Then
 			if err == nil {
 				t.Fatal("invalid scalar payload was accepted")
 			}

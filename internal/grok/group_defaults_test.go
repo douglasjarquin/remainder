@@ -10,7 +10,6 @@ import (
 )
 
 func TestAdapterObserve_rejectsKnownGroupWireTypes(t *testing.T) {
-	// Given
 	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 	start := now.Add(-time.Hour)
 	reset := now.Add(time.Hour)
@@ -33,10 +32,8 @@ func TestAdapterObserve_rejectsKnownGroupWireTypes(t *testing.T) {
 				writeQuota(w, quotaPayloadWithConfigField(t, start, reset, test.configField))
 			}, path, now)
 
-			// When
 			observation, err := adapter.Observe(t.Context(), request())
 
-			// Then
 			if test.wantErr {
 				if err == nil {
 					t.Fatalf("group wire type was accepted: %+v", observation)

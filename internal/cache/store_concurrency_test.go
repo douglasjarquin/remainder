@@ -14,7 +14,6 @@ import (
 )
 
 func TestStore_ConcurrentWrites_keepNewestCompleteObservation(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -22,7 +21,6 @@ func TestStore_ConcurrentWrites_keepNewestCompleteObservation(t *testing.T) {
 	var wait sync.WaitGroup
 	errorsByWriter := make(chan error, len(observations))
 
-	// When
 	for _, observedAt := range observations {
 		wait.Go(func() {
 			_, err := store.Put(t.Context(), binding, testObservation(observedAt))
@@ -34,7 +32,6 @@ func TestStore_ConcurrentWrites_keepNewestCompleteObservation(t *testing.T) {
 	wait.Wait()
 	close(errorsByWriter)
 
-	// Then
 	for err := range errorsByWriter {
 		t.Fatal(err)
 	}
@@ -48,7 +45,6 @@ func TestStore_ConcurrentWrites_keepNewestCompleteObservation(t *testing.T) {
 }
 
 func TestStore_ForcedOverlap_reusesOneNewGeneration(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	allInitialReads := make(chan struct{})
 	var nowCalls atomic.Int64
@@ -68,7 +64,6 @@ func TestStore_ForcedOverlap_reusesOneNewGeneration(t *testing.T) {
 	errorsFound := make(chan error, 2)
 	policy := cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Minute, Refresh: true}
 
-	// When
 	for range 2 {
 		go func() {
 			result, err := store.Resolve(t.Context(), binding, "", policy, func(context.Context) cache.FetchResult {
@@ -84,7 +79,6 @@ func TestStore_ForcedOverlap_reusesOneNewGeneration(t *testing.T) {
 	}
 	first, second := <-results, <-results
 
-	// Then
 	if err := <-errorsFound; err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +93,6 @@ func TestStore_ForcedOverlap_reusesOneNewGeneration(t *testing.T) {
 }
 
 func TestStore_LaterForcedRequest_requiresAnotherGeneration(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -113,18 +106,15 @@ func TestStore_LaterForcedRequest_requiresAnotherGeneration(t *testing.T) {
 		return cache.FetchResult{Observation: testObservation(now.Add(time.Duration(fetches) * time.Second))}
 	}
 
-	// When
 	first, firstErr := store.Resolve(t.Context(), binding, "", policy, fetch)
 	second, secondErr := store.Resolve(t.Context(), binding, "", policy, fetch)
 
-	// Then
 	if firstErr != nil || secondErr != nil || fetches != 2 || first.Generation == second.Generation || !second.Observation.ObservedAt.After(first.Observation.ObservedAt) {
 		t.Fatalf("first = %+v/%v, second = %+v/%v, fetches = %d", first, firstErr, second, secondErr, fetches)
 	}
 }
 
 func TestStore_SeparateBindings_doNotShareRefreshOwnership(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	firstBinding := testBinding()
@@ -134,7 +124,6 @@ func TestStore_SeparateBindings_doNotShareRefreshOwnership(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	firstDone := make(chan error, 1)
 
-	// When
 	go func() {
 		_, err := store.Resolve(t.Context(), firstBinding, "", cache.Policy{Mode: cache.ModeAuto, MaxAge: time.Minute}, func(context.Context) cache.FetchResult {
 			close(firstStarted)
@@ -151,7 +140,6 @@ func TestStore_SeparateBindings_doNotShareRefreshOwnership(t *testing.T) {
 	})
 	close(releaseFirst)
 
-	// Then
 	if secondErr != nil || second.Generation == "" || second.Observation.Account.LastObserved != "acct-other" {
 		t.Fatalf("second = %+v, error = %v", second, secondErr)
 	}
@@ -161,7 +149,6 @@ func TestStore_SeparateBindings_doNotShareRefreshOwnership(t *testing.T) {
 }
 
 func TestStore_KilledWriterArtifact_doesNotExposePartialJSON(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -173,13 +160,11 @@ func TestStore_KilledWriterArtifact_doesNotExposePartialJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// When
 	result, err := store.Resolve(t.Context(), binding, "", cache.Policy{Mode: cache.ModeOnly, MaxAge: time.Second}, func(context.Context) cache.FetchResult {
 		t.Fatal("fetch called")
 		return cache.FetchResult{}
 	})
 
-	// Then
 	if err != nil || !result.Observation.ObservedAt.Equal(now) {
 		t.Fatalf("result = %+v, error = %v", result, err)
 	}

@@ -13,7 +13,6 @@ import (
 )
 
 func TestStore_EligibleHit(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -23,12 +22,10 @@ func TestStore_EligibleHit(t *testing.T) {
 	}
 	fetchCalls := 0
 
-	// When
 	result, err := store.Resolve(t.Context(), binding, "acct-test", cache.Policy{Mode: cache.ModeAuto, MaxAge: 5 * time.Second}, func(context.Context) cache.FetchResult {
 		fetchCalls++
 		return cache.FetchResult{Err: errors.New("fetch must not run")}
 	})
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,18 +41,15 @@ func TestStore_EligibleHit(t *testing.T) {
 }
 
 func TestStore_CachedOnly(t *testing.T) {
-	// Given
 	root := filepath.Join(t.TempDir(), "remainder", "v1")
 	store := cache.New(root, cache.Options{})
 	fetchCalls := 0
 
-	// When
 	_, err := store.Resolve(t.Context(), testBinding(), "", cache.Policy{Mode: cache.ModeOnly, MaxAge: 5 * time.Second}, func(context.Context) cache.FetchResult {
 		fetchCalls++
 		return cache.FetchResult{}
 	})
 
-	// Then
 	if !errors.Is(err, cache.ErrUnavailable) || fetchCalls != 0 {
 		t.Fatalf("error = %v, fetch calls = %d", err, fetchCalls)
 	}
@@ -65,7 +59,6 @@ func TestStore_CachedOnly(t *testing.T) {
 }
 
 func TestStore_Put_roundTripsCompleteObservation(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -73,16 +66,13 @@ func TestStore_Put_roundTripsCompleteObservation(t *testing.T) {
 	amount := evidence.JSONNumber("80")
 	observation.Windows = []evidence.Window{{ID: "weekly", Scope: evidence.ScopeAccount, Unit: "percent", Limits: []evidence.Limit{{ID: "weekly_remaining", Field: "remaining", Value: evidence.Value{State: evidence.ValueDefined, Amount: &amount}}}}}
 
-	// When
 	_, err := store.Put(t.Context(), binding, observation)
-	// Then
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestStore_CachedOnly_refusesChangedAccountAndSourceBinding(t *testing.T) {
-	// Given
 	now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 	store := cache.New(filepath.Join(t.TempDir(), "remainder", "v1"), cache.Options{Now: func() time.Time { return now }})
 	binding := testBinding()
@@ -100,13 +90,11 @@ func TestStore_CachedOnly_refusesChangedAccountAndSourceBinding(t *testing.T) {
 		"source":  {binding: changedBinding},
 	} {
 		t.Run(name, func(t *testing.T) {
-			// When
 			_, err := store.Resolve(t.Context(), request.binding, request.account, cache.Policy{Mode: cache.ModeOnly, MaxAge: time.Minute}, func(context.Context) cache.FetchResult {
 				t.Fatal("fetch called")
 				return cache.FetchResult{}
 			})
 
-			// Then
 			if !errors.Is(err, cache.ErrUnavailable) {
 				t.Fatalf("error = %v, want unavailable", err)
 			}

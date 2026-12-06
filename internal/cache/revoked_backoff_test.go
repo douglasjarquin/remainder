@@ -45,7 +45,6 @@ func TestStore_RevokedBackoff_blocksRefreshUntilDeadline(t *testing.T) {
 	for _, invalidation := range invalidations {
 		for _, staleOnError := range []bool{false, true} {
 			t.Run(string(invalidation)+"_stale_"+strconv.FormatBool(staleOnError), func(t *testing.T) {
-				// Given
 				now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
 				clock := now
 				retryAt := now.Add(30 * time.Second)
@@ -69,14 +68,12 @@ func TestStore_RevokedBackoff_blocksRefreshUntilDeadline(t *testing.T) {
 					t.Fatalf("recorded result = %+v, error = %v", result, err)
 				}
 
-				// When
 				fetches := 0
 				result, err = store.Resolve(t.Context(), binding, "", policy, func(context.Context) cache.FetchResult {
 					fetches++
 					return cache.FetchResult{}
 				})
 
-				// Then
 				backoff, ok := errors.AsType[*cache.BackoffError](err)
 				if !ok || !backoff.RetryAt.Equal(retryAt) || result.FromCache || fetches != 0 {
 					t.Fatalf("result = %+v, error = %v, retry at = %v, fetches = %d", result, err, backoff, fetches)

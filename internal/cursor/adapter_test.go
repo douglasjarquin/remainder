@@ -19,7 +19,6 @@ import (
 var fixtureNow = time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 
 func TestAdapterObserve_normalizesIndependentCursorMeters(t *testing.T) {
-	// Given
 	server := fixtureServer(t, map[string]fixtureResponse{
 		"GetCurrentPeriodUsage": {bodyFile: "usage-happy.json"},
 		"GetPlanInfo":           {bodyFile: "plan-paid.json"},
@@ -28,9 +27,7 @@ func TestAdapterObserve_normalizesIndependentCursorMeters(t *testing.T) {
 	defer server.Close()
 	adapter := testAdapter(t, server)
 
-	// When
 	observation, err := adapter.Observe(t.Context(), cursorRequest())
-	// Then
 	if err != nil {
 		t.Fatalf("Observe() error = %v", err)
 	}
@@ -72,7 +69,6 @@ func TestAdapterObserve_preservesZeroAndUnknownPlanLimits(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			server := fixtureServer(t, map[string]fixtureResponse{
 				"GetCurrentPeriodUsage": {bodyFile: test.fixture},
 				"GetPlanInfo":           {body: `{}`},
@@ -80,10 +76,8 @@ func TestAdapterObserve_preservesZeroAndUnknownPlanLimits(t *testing.T) {
 			})
 			defer server.Close()
 
-			// When
 			observation, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
 
-			// Then
 			if err != nil || len(observation.Windows) != test.wantWindows {
 				t.Fatalf("Observe() = %d windows, %v", len(observation.Windows), err)
 			}
@@ -96,7 +90,6 @@ func TestAdapterObserve_preservesZeroAndUnknownPlanLimits(t *testing.T) {
 }
 
 func TestAdapterObserve_reportsSupplementalFailureAsPartial(t *testing.T) {
-	// Given
 	server := fixtureServer(t, map[string]fixtureResponse{
 		"GetCurrentPeriodUsage": {bodyFile: "usage-zero.json"},
 		"GetPlanInfo":           {status: http.StatusBadGateway, body: `synthetic-secret`},
@@ -104,10 +97,8 @@ func TestAdapterObserve_reportsSupplementalFailureAsPartial(t *testing.T) {
 	})
 	defer server.Close()
 
-	// When
 	observation, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
 
-	// Then
 	if err != nil || observation.Outcome != evidence.OutcomePartial || len(observation.Failures) != 1 {
 		t.Fatalf("Observe() = %+v, %v, want explicit partial", observation, err)
 	}
@@ -127,14 +118,11 @@ func TestAdapterObserve_rejectsInvalidSelectionsBeforeAccess(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			transport := &countingTransport{}
 			adapter := New(Options{AuthFile: filepath.Join(t.TempDir(), "missing"), Client: &http.Client{Transport: transport}, goos: "linux"})
 
-			// When
 			_, err := adapter.Observe(t.Context(), test.request)
 
-			// Then
 			if err == nil || transport.calls != 0 {
 				t.Fatalf("Observe() error/calls = %v/%d", err, transport.calls)
 			}
@@ -163,7 +151,6 @@ func TestAdapterObserve_boundsAndClassifiesFailures(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			// Given
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != rpcPath("GetCurrentPeriodUsage") {
 					t.Fatalf("unexpected supplemental call after required failure: %s", r.URL.Path)
@@ -176,11 +163,9 @@ func TestAdapterObserve_boundsAndClassifiesFailures(t *testing.T) {
 			}))
 			defer server.Close()
 
-			// When
 			_, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
 			kind, retryAt := cache.Classify(err)
 
-			// Then
 			if err == nil || kind != test.wantKind || !retryAt.Equal(test.wantRetry) || !strings.Contains(err.Error(), test.wantPhrase) || strings.Contains(err.Error(), "synthetic-secret") {
 				t.Fatalf("failure = %v/%s/%s", err, kind, retryAt)
 			}
@@ -190,46 +175,37 @@ func TestAdapterObserve_boundsAndClassifiesFailures(t *testing.T) {
 
 func TestAdapterObserve_refusesRedirectAndHonorsCancellation(t *testing.T) {
 	t.Run("redirect", func(t *testing.T) {
-		// Given
 		leaked := false
 		destination := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { leaked = r.Header.Get("Authorization") != "" }))
 		defer destination.Close()
 		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, destination.URL, http.StatusFound) }))
 		defer source.Close()
 
-		// When
 		_, err := testAdapter(t, source).Observe(t.Context(), cursorRequest())
 
-		// Then
 		if err == nil || leaked {
 			t.Fatalf("Observe() error/leaked = %v/%v", err, leaked)
 		}
 	})
 	t.Run("canceled", func(t *testing.T) {
-		// Given
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
-		// When
 		_, err := testAdapter(t, nil).Observe(ctx, cursorRequest())
 
-		// Then
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("error = %v, want canceled", err)
 		}
 	})
 	t.Run("total timeout", func(t *testing.T) {
-		// Given
 		release := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 		defer server.Close()
 		adapter := New(Options{AuthFile: writeAuth(t, "synthetic-secret"), Endpoint: server.URL, Client: server.Client(), Timeout: 20 * time.Millisecond, Now: func() time.Time { return fixtureNow }, goos: "linux"})
 
-		// When
 		_, err := adapter.Observe(t.Context(), cursorRequest())
 		close(release)
 
-		// Then
 		kind, _ := cache.Classify(err)
 		if !errors.Is(err, context.DeadlineExceeded) || kind != cache.FailureTransient {
 			t.Fatalf("error/kind = %v/%s, want bounded transient deadline", err, kind)
@@ -238,7 +214,6 @@ func TestAdapterObserve_refusesRedirectAndHonorsCancellation(t *testing.T) {
 }
 
 func TestAdapterObserve_sendsBoundedDashboardRPCContract(t *testing.T) {
-	// Given
 	seen := make(map[string]bool)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -257,10 +232,8 @@ func TestAdapterObserve_sendsBoundedDashboardRPCContract(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// When
 	_, err := testAdapter(t, server).Observe(t.Context(), cursorRequest())
 
-	// Then
 	if err != nil || len(seen) != 3 {
 		t.Fatalf("Observe() error/paths = %v/%v", err, seen)
 	}

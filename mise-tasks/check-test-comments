@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+
+pattern='^[[:space:]]*//[[:space:]]*(Given|When|Then)(:|[[:space:]]|$)'
+
+check_root() {
+	root=$1
+	violations=$(mktemp)
+	: >"$violations"
+	find "$root" -type f -name '*.go' ! -path "$root/.git/*" |
+		while IFS= read -r path; do
+			rel=${path#"$root"/}
+			grep -n -E "$pattern" "$path" |
+				while IFS= read -r hit; do
+					printf '%s:%s\n' "$rel" "${hit%%:*}" >>"$violations"
+				done
+		done
+	if [ -s "$violations" ]; then
+		while IFS= read -r hit; do
+			printf 'test comment restates the code: %s\n' "$hit" >&2
+		done <"$violations"
+		printf 'Delete the Given, When, or Then line. The test name and the assertions already say what happened.\n' >&2
+		rm -f "$violations"
+		return 1
+	fi
+	rm -f "$violations"
+	return 0
+}
+
+self_test() {
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+	mkdir -p "$tmp/internal/cursor"
+	printf 'package cursor\n\nfunc Example() {}\n' >"$tmp/internal/cursor/clean_test.go"
+	if ! check_root "$tmp"; then
+		printf 'self-test: a test without narration was rejected\n' >&2
+		exit 1
+	fi
+	printf 'package cursor_test\n\nfunc TestAdapter(t *testing.T) {\n\t// Given\n\tvalue := 1\n\t// When: the benchmark validates its version workload.\n\tgot := value\n\t// Then\n\tif got != 1 {\n\t\tt.Fatal(got)\n\t}\n}\n' >"$tmp/internal/cursor/adapter_replay_test.go"
+	err=$tmp/stderr
+	if check_root "$tmp" 2>"$err"; then
+		printf 'self-test: Given/When/Then narration was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'test comment restates the code: internal/cursor/adapter_replay_test.go:' "$err" ||
+		! grep -q 'Delete the Given, When, or Then line.' "$err"; then
+		printf 'self-test: rejection did not name the file and the deletion\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ $# -gt 0 ]; then
+	root=$1
+fi
+check_root "$root"

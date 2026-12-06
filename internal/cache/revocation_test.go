@@ -19,7 +19,6 @@ func TestStore_RevocationRemainsStickyUntilSuccessfulRefresh(t *testing.T) {
 	for _, invalidation := range invalidations {
 		for _, followUp := range followUps {
 			t.Run(string(invalidation)+"_then_"+string(followUp), func(t *testing.T) {
-				// Given
 				now := time.Date(2026, time.September, 9, 12, 0, 0, 0, time.UTC)
 				clock := now
 				originalObservedAt := now.Add(-time.Minute)
@@ -36,13 +35,11 @@ func TestStore_RevocationRemainsStickyUntilSuccessfulRefresh(t *testing.T) {
 					t.Fatalf("invalidation error = %v, want %v", err, firstErr)
 				}
 
-				// When
 				followUpErr := errors.New("later refresh failure")
 				_, err := store.Resolve(t.Context(), binding, "", policy, func(context.Context) cache.FetchResult {
 					return cache.FetchResult{Err: &cache.FetchError{Kind: followUp, Err: followUpErr}}
 				})
 
-				// Then
 				if !errors.Is(err, followUpErr) {
 					t.Fatalf("follow-up error = %v, want %v", err, followUpErr)
 				}
