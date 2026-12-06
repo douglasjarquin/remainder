@@ -25,6 +25,14 @@ jobs:
         run: test -z "$(gofmt -l .)"
       - name: Check dependencies
         run: GOPROXY=off ./scripts/check-dependencies.sh
+      - name: Check command entry points
+        run: |
+          ./mise-tasks/check-command-entry-points
+          ./mise-tasks/check-command-entry-points --self-test
+      - name: Check JavaScript family
+        run: |
+          ./mise-tasks/check-javascript-family
+          ./mise-tasks/check-javascript-family --self-test
       - name: Check source numbers
         run: |
           ./mise-tasks/check-source-number
