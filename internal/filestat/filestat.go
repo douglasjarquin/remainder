@@ -25,13 +25,10 @@ func RevisionIdentity(path string, info os.FileInfo, identity string) string {
 	return value
 }
 
-// Fingerprint hashes a credential-file revision identity.
 func Fingerprint(path string, info os.FileInfo, identity string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(RevisionIdentity(path, info, identity))))
 }
 
-// SameRevision reports whether two stat results describe the same file and
-// unchanged revision metadata.
 func SameRevision(before, after os.FileInfo) bool {
 	if !os.SameFile(before, after) || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
 		return false
