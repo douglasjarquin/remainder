@@ -1,0 +1,81 @@
+#!/bin/sh
+set -eu
+
+is_legacy() {
+	case $1 in
+	scripts/quota_axi_fixture.mjs | .agents/skills/evidence/scripts/evidence_browser.mjs)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+check_root() {
+	root=$1
+	violations=$(mktemp)
+	: >"$violations"
+	find "$root" \( -type f -o -type l \) \
+		\( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.jsx' \) \
+		! -path "$root/.git/*" |
+		while IFS= read -r path; do
+			rel=${path#"$root"/}
+			if ! is_legacy "$rel"; then
+				printf '%s\n' "$rel" >>"$violations"
+			fi
+		done
+	if [ -s "$violations" ]; then
+		while IFS= read -r rel; do
+			printf 'hand-written JavaScript is not allowed: %s\n' "$rel" >&2
+		done <"$violations"
+		printf 'Write this as TypeScript and typecheck it from scripts/verify.sh.\n' >&2
+		printf 'Do not add another .js, .mjs, .cjs, or .jsx file.\n' >&2
+		rm -f "$violations"
+		return 1
+	fi
+	rm -f "$violations"
+	return 0
+}
+
+self_test() {
+	repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+	if ! check_root "$tmp"; then
+		printf 'self-test: an empty tree was rejected\n' >&2
+		exit 1
+	fi
+	mkdir -p "$tmp/scripts" "$tmp/.agents/skills/evidence/scripts" "$tmp/internal"
+	cp "$repo/scripts/quota_axi_fixture.mjs" "$tmp/scripts/quota_axi_fixture.mjs"
+	cp "$repo/.agents/skills/evidence/scripts/evidence_browser.mjs" \
+		"$tmp/.agents/skills/evidence/scripts/evidence_browser.mjs"
+	printf 'export const legacy = true;\n' >"$tmp/internal/allowed.ts"
+	if ! check_root "$tmp"; then
+		printf 'self-test: the historical JavaScript files were rejected at their legacy paths\n' >&2
+		exit 1
+	fi
+	cp "$repo/scripts/quota_axi_fixture.mjs" "$tmp/scripts/quota_axi_fixture_replay.mjs"
+	cp "$repo/.agents/skills/evidence/scripts/evidence_browser.mjs" "$tmp/scripts/evidence_browser.mjs"
+	err=$tmp/stderr
+	if check_root "$tmp" 2>"$err"; then
+		printf 'self-test: repeated hand-written JavaScript was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'scripts/quota_axi_fixture_replay.mjs' "$err" ||
+		! grep -q 'scripts/evidence_browser.mjs' "$err" ||
+		! grep -q 'Write this as TypeScript and typecheck it from scripts/verify.sh.' "$err"; then
+		printf 'self-test: rejection did not name the repeated files and the TypeScript fix\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ $# -gt 0 ]; then
+	root=$1
+fi
+check_root "$root"

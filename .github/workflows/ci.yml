@@ -29,6 +29,10 @@ jobs:
         run: |
           ./mise-tasks/check-command-entry-points
           ./mise-tasks/check-command-entry-points --self-test
+      - name: Check JavaScript family
+        run: |
+          ./mise-tasks/check-javascript-family
+          ./mise-tasks/check-javascript-family --self-test
       - name: Test
         run: GOPROXY=off go test -race -shuffle=on -count=1 ./...
       - name: Build release-like binary
