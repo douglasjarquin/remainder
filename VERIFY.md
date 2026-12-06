@@ -40,9 +40,9 @@ The CLI has no readiness endpoint and starts no service.
 
 The canonical project check is `mise run verify`.
 
-It runs formatting, `GOPROXY=off go vet ./...`, `GOPROXY=off go test -race -shuffle=on -count=1 ./...`, `GOPROXY=off ./scripts/check-dependencies.sh`, `./mise-tasks/check-javascript-family` with `--self-test`, and a CGO-free release-like build.
+It runs formatting, `GOPROXY=off go vet ./...`, `GOPROXY=off go test -race -shuffle=on -count=1 ./...`, `GOPROXY=off ./scripts/check-dependencies.sh`, `./mise-tasks/check-command-entry-points` with `--self-test`, `./mise-tasks/check-javascript-family` with `--self-test`, and a CGO-free release-like build.
 
-The direct checks are `GOPROXY=off go vet ./...`, `GOPROXY=off go test -race -shuffle=on -count=1 ./...`, `GOPROXY=off ./scripts/check-dependencies.sh`, `./mise-tasks/check-javascript-family`, `./mise-tasks/check-javascript-family --self-test`, and `CGO_ENABLED=0 GOPROXY=off go build -trimpath -ldflags='-s -w -X main.version=v0.1.0' -o /tmp/remainder ./cmd/remainder`.
+The direct checks are `GOPROXY=off go vet ./...`, `GOPROXY=off go test -race -shuffle=on -count=1 ./...`, `GOPROXY=off ./scripts/check-dependencies.sh`, `./mise-tasks/check-command-entry-points`, `./mise-tasks/check-command-entry-points --self-test`, `./mise-tasks/check-javascript-family`, `./mise-tasks/check-javascript-family --self-test`, and `CGO_ENABLED=0 GOPROXY=off go build -trimpath -ldflags='-s -w -X main.version=v0.1.0' -o /tmp/remainder ./cmd/remainder`.
 
 Run `mise run benchmark` for the retained process JSONL and in-process allocation evidence.
 Controlled refresh uses a compiled test helper with synthetic auth and loopback TLS, independently counts one request per Codex or Grok sample and two per Claude sample and three per Cursor sample, and separates helper-process timing from summed request timing to response headers.
@@ -98,7 +98,7 @@ Changes to this contract, `mise.toml`, `.agents/skills/verify/`, `.agents/skills
 This policy covers Codex, Claude, Grok, and Cursor CLI collection and cache behavior with synthetic local sources and temporary cache roots.
 It does not authorize a live provider canary or any runtime dependency beyond the standard library and the pinned Cobra and go-toon graph.
 
-It checks formatting, `go vet`, race-enabled shuffled tests, the reviewed Cobra and go-toon dependency/import contract, hand-written JavaScript, and a CGO-free release-like build.
+It checks formatting, `go vet`, race-enabled shuffled tests, the reviewed Cobra and go-toon dependency/import contract, new command entry points, hand-written JavaScript, and a CGO-free release-like build.
 
 Before running offline verification from a fresh checkout or empty module cache, prime the exact versions already recorded in `go.mod` and `go.sum` once with the network-enabled setup command:
 
@@ -115,6 +115,8 @@ The direct Go commands are:
 GOPROXY=off go vet ./...
 GOPROXY=off go test -race -shuffle=on -count=1 ./...
 GOPROXY=off ./scripts/check-dependencies.sh
+./mise-tasks/check-command-entry-points
+./mise-tasks/check-command-entry-points --self-test
 ./mise-tasks/check-javascript-family
 ./mise-tasks/check-javascript-family --self-test
 CGO_ENABLED=0 GOPROXY=off go build -trimpath -ldflags='-s -w -X main.version=v0.1.0' -o /tmp/remainder ./cmd/remainder

@@ -1,0 +1,166 @@
+#!/bin/sh
+set -eu
+
+is_legacy_script() {
+	case $1 in
+	scripts/benchmark.sh | scripts/benchmark_tokens.py | scripts/check-dependencies.sh | scripts/install.sh | scripts/package-release.sh | scripts/package-release.test.sh | scripts/quota_axi_fixture.mjs | scripts/verify-release-asset.sh | scripts/verify.sh)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+is_legacy_task() {
+	case $1 in
+	build | test | verify | benchmark | package-test)
+		return 0
+		;;
+	esac
+	return 1
+}
+
+check_root() {
+	root=$1
+	violations=$(mktemp)
+	: >"$violations"
+	if [ -d "$root/scripts" ]; then
+		find "$root/scripts" \( -type f -o -type l \) |
+			while IFS= read -r path; do
+				rel=${path#"$root"/}
+				if ! is_legacy_script "$rel"; then
+					printf 'script %s\n' "$rel" >>"$violations"
+				fi
+			done
+	fi
+	if [ -f "$root/mise.toml" ]; then
+		sed -n 's/^\[tasks\.\([^]]*\)\]$/\1/p' "$root/mise.toml" |
+			while IFS= read -r name; do
+				if ! is_legacy_task "$name"; then
+					printf 'task %s\n' "$name" >>"$violations"
+				fi
+			done
+	fi
+	if [ -d "$root/mise-tasks" ]; then
+		find "$root/mise-tasks" \( -type f -o -type l \) |
+			while IFS= read -r path; do
+				rel=${path#"$root"/}
+				case $rel in
+				mise-tasks/README.md) continue ;;
+				esac
+				first=$(head -n 1 "$path" || true)
+				case $first in
+				'#!'*) shebang=1 ;;
+				*) shebang=0 ;;
+				esac
+				if [ ! -x "$path" ] || [ "$shebang" -ne 1 ]; then
+					printf 'shebang %s\n' "$rel" >>"$violations"
+				fi
+			done
+	fi
+	if [ -s "$violations" ]; then
+		while IFS= read -r line; do
+			kind=${line%% *}
+			name=${line#* }
+			case $kind in
+			script)
+				printf 'one-off script is not allowed: %s\n' "$name" >&2
+				printf 'Add an executable file task under mise-tasks/ instead of a new file in scripts/.\n' >&2
+				;;
+			task)
+				printf 'inline mise task is not allowed: %s\n' "$name" >&2
+				printf 'Add an executable file task under mise-tasks/ instead of a new [tasks.*] block in mise.toml.\n' >&2
+				;;
+			shebang)
+				printf 'mise file task must be executable and start with a shebang: %s\n' "$name" >&2
+				;;
+			esac
+		done <"$violations"
+		rm -f "$violations"
+		return 1
+	fi
+	rm -f "$violations"
+	return 0
+}
+
+write_good_tree() {
+	root=$1
+	repo=$2
+	mkdir -p "$root/scripts" "$root/mise-tasks"
+	cat >"$root/mise.toml" <<'EOF'
+[tasks.build]
+run = "true"
+
+[tasks.test]
+run = "true"
+
+[tasks.verify]
+run = "true"
+
+[tasks.benchmark]
+run = "true"
+
+[tasks.package-test]
+run = "true"
+EOF
+	for name in benchmark.sh benchmark_tokens.py check-dependencies.sh install.sh package-release.sh package-release.test.sh quota_axi_fixture.mjs verify-release-asset.sh verify.sh; do
+		cp "$repo/scripts/$name" "$root/scripts/$name"
+	done
+	cp "$repo/mise-tasks/README.md" "$root/mise-tasks/README.md"
+	printf '#!/bin/sh\nexit 0\n' >"$root/mise-tasks/ok"
+	chmod +x "$root/mise-tasks/ok"
+}
+
+self_test() {
+	repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+	good=$tmp/good
+	write_good_tree "$good" "$repo"
+	if ! check_root "$good"; then
+		printf 'self-test: the legacy scripts and inline tasks were rejected\n' >&2
+		exit 1
+	fi
+
+	scripts=$tmp/scripts
+	write_good_tree "$scripts" "$repo"
+	cp "$repo/scripts/install.sh" "$scripts/scripts/install_replay.sh"
+	cp "$repo/scripts/package-release.sh" "$scripts/scripts/package_release_replay.sh"
+	err=$scripts/stderr
+	if check_root "$scripts" 2>"$err"; then
+		printf 'self-test: repeated one-off scripts were accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'one-off script is not allowed: scripts/install_replay.sh' "$err" ||
+		! grep -q 'one-off script is not allowed: scripts/package_release_replay.sh' "$err" ||
+		! grep -q 'Add an executable file task under mise-tasks/ instead of a new file in scripts/.' "$err"; then
+		printf 'self-test: script rejection did not name mise-tasks/ and the historical files\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+
+	inline=$tmp/inline
+	write_good_tree "$inline" "$repo"
+	printf '\n[tasks.install-replay]\nrun = "./scripts/install.sh"\n' >>"$inline/mise.toml"
+	err=$inline/stderr
+	if check_root "$inline" 2>"$err"; then
+		printf 'self-test: a new inline mise task was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'inline mise task is not allowed: install-replay' "$err" ||
+		! grep -q 'Add an executable file task under mise-tasks/ instead of a new \[tasks.\*\] block in mise.toml.' "$err"; then
+		printf 'self-test: inline-task rejection did not name the file-task fix\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ $# -gt 0 ]; then
+	root=$1
+fi
+check_root "$root"
