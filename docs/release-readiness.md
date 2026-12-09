@@ -1,15 +1,15 @@
 # Release readiness
 
-## v0.6.1 scope
+## v0.6.2 scope
 
 This release publishes a new immutable Linux x86_64 archive for the JSON-v2 contract already in source. It does not amend v0.6.0 or any earlier release.
 `linux_arm64` is not qualified in this release and stays at the immutable v0.2.1 asset. `darwin_arm64` stays at the immutable v0.6.0 asset.
-The packaged executable is built only on a Linux x86_64 host by `scripts/package-release.sh v0.6.1 dist`. Cross-compilation is not labeled as tested.
+The packaged executable is built only on a Linux x86_64 host by `scripts/package-release.sh v0.6.2 dist`. Cross-compilation is not labeled as tested.
 `scripts/package-release.test.sh` extracts that archive and runs `TestPackagedBinary_JSONV2Contract_issue78` against `bin/remainder`.
 That test uses a temporary home, a synthetic Codex auth file, and cache fixtures. It checks version, help, an unknown flag, missing credentials, a complete JSON-v2 cache hit, JSON v1, a scalar value, invalid selection, a partial observation, and a malformed cache snapshot.
 It does not perform a live provider request, a login, or a credential refresh. Linux credential routes for Codex, Claude, Grok, Cursor, and Devin remain unverified. Do not treat macOS canaries as Linux certification.
 Cancellation of an in-flight provider request is not exercised against the packaged binary in this record. The source interrupt path remains the existing CLI contract.
-Install the new asset with `REMAINDER_VERSION=0.6.1`. Roll back with `REMAINDER_VERSION=0.2.2` without changing unrelated consumer configuration.
+Install the new asset with `REMAINDER_VERSION=0.6.2`. Roll back with `REMAINDER_VERSION=0.2.2` without changing unrelated consumer configuration.
 
 ## v0.4.0 scope
 

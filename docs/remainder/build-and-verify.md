@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/douglasjarquin/remainder/main/scrip
 ```
 
 The script detects `darwin_arm64`, `linux_arm64`, and `linux_amd64` hosts, resolves the newest GitHub release that ships an archive for the detected platform, verifies it against that release's `SHA256SUMS`, and installs the binary into `~/.local/bin`.
-Set `REMAINDER_VERSION` to pin a tag (for example `v0.6.1` for the Linux x86_64 JSON-v2 archive, or `v0.2.2` to roll that platform back) and `REMAINDER_INSTALL_DIR` to change the destination.
+Set `REMAINDER_VERSION` to pin a tag (for example `v0.6.2` for the Linux x86_64 JSON-v2 archive, or `v0.2.2` to roll that platform back) and `REMAINDER_INSTALL_DIR` to change the destination.
 Releases are published per platform rather than one tag for every platform, so the resolved tag is the newest release carrying your platform's archive; see [release artifacts](docs/release.md) for the version-specific matrix and the manual procedure.
 
 On Homebrew, `homebrew/remainder.rb` is a binary formula for the same checksummed archives.
