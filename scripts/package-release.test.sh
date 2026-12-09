@@ -217,4 +217,11 @@ if "$repository_root/scripts/verify-release-asset.sh" "$crafted_archive" "$craft
 fi
 test ! -e "$test_root/crafted-qa.json"
 
+json_v2_extract="$test_root/json-v2-extract"
+mkdir -p "$json_v2_extract"
+tar -xzf "$archive" -C "$json_v2_extract"
+REMAINDER_PACKAGED_BINARY="$json_v2_extract/$archive_base/bin/remainder" \
+	REMAINDER_REQUIRE_PACKAGED=1 \
+	go test -count=1 -timeout 120s -run '^TestPackagedBinary_JSONV2Contract_issue78$' ./internal/cli
+
 printf '%s\n' 'package release contract passed'
