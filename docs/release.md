@@ -1,8 +1,8 @@
 # Release artifacts
 
-Version v0.6.1 publishes a new immutable `linux_amd64` archive for the JSON-v2 contract already implemented in source. It does not amend v0.6.0 or any earlier tag.
-`linux_arm64` is unavailable in v0.6.1 and remains the immutable v0.2.1 asset. `darwin_arm64` remains the immutable v0.6.0 asset.
-The archive keeps `bin/remainder`. Linux x86_64 users install it with `REMAINDER_VERSION=0.6.1` and can roll back to v0.2.2 with `REMAINDER_VERSION=0.2.2`.
+Version v0.6.2 publishes a new immutable `linux_amd64` archive for the JSON-v2 contract already implemented in source. It does not amend v0.6.0 or any earlier tag.
+`linux_arm64` is unavailable in v0.6.2 and remains the immutable v0.2.1 asset. `darwin_arm64` remains the immutable v0.6.0 asset.
+The archive keeps `bin/remainder`. Linux x86_64 users install it with `REMAINDER_VERSION=0.6.2` and can roll back to v0.2.2 with `REMAINDER_VERSION=0.2.2`.
 No live Linux provider canary is part of this release. Packaging does not certify Linux credential routes.
 
 Remainder release candidates are built from a clean source revision with Go 1.27.4, `CGO_ENABLED=0`, `GOPROXY=off`, trimmed paths, and an embedded release version.
