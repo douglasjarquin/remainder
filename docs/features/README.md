@@ -8,7 +8,7 @@ The issue #4 baseline is tracked in [performance baseline](performance-baseline.
 
 | Feature | Status | Evidence or next issue |
 | --- | --- | --- |
-| `--help` and `--version` | Implemented | CLI tests and empty-home manual transcript in issue #2 evidence |
+| `--help` and `--version` | Implemented | CLI tests and empty-home manual transcript in issue #2 evidence; [help and version](help-and-version.md) |
 | Honest unavailable-provider result | Implemented | CLI test and default invocation return a nonzero exit without a fake report |
 | Provider source feasibility | Selected native Codex, Claude, and macOS Cursor routes observed | [Provider source matrix](../provider-sources.md); Codex and Claude verified binding, Cursor Keychain canary; other native provider gates remain open |
 | Provider collection | Codex native route, Claude native route, and macOS Cursor CLI Keychain canary verified; Grok and Linux Cursor implementations verified with controlled fixtures only | Bounded selected auth read, current native usage endpoint, normalization, and controlled HTTP/TLS tests in issue #5 |
