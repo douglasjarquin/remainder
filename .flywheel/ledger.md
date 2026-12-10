@@ -6,3 +6,4 @@
 | 2026-12-07 | feature-maps | docs/features/output-formats.md + README Evidence link | 4b2363a4354c0ba9622491976855bea46a3f957c | #80 | proposed |
 | 2026-12-08 | feature-maps | docs/features/codex.md + README Evidence link | 27ecaa71b1236411c6ef4b63764a0d42f880febc | #81 | proposed |
 | 2026-12-09 | feature-maps | docs/features/cache-and-refresh.md + README Evidence link | 3c5cb01c7b20b6ef07b0744b5faff810bee4b004 | #84 | proposed |
+| 2026-12-10 | feature-maps | docs/features/help-and-version.md + README Evidence link | 744446dc47e79d1d688b04a27c5107ed5519629d | #85 | proposed |
