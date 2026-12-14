@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+
+repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+audit=$repo/.agents/skills/maintain-verification/scripts/verify_audit.py
+stale='.omo/evidence/issue7/green/coalescing-acceptance.json'
+live='.artifacts/evidence/issue7/green/coalescing-acceptance.json'
+map=$repo/docs/features/performance-baseline.md
+
+run_audit() {
+	python3 "$audit" --root "$repo" --no-record
+}
+
+self_test() {
+	if ! grep -q "$live" "$map"; then
+		printf 'self-test: %s no longer names the coalescing evidence path\n' "$map" >&2
+		exit 1
+	fi
+	backup=$(mktemp)
+	cp "$map" "$backup"
+	restore() {
+		cp "$backup" "$map"
+		rm -f "$backup"
+	}
+	trap restore EXIT HUP INT TERM
+	python3 - "$map" "$live" "$stale" <<'PY'
+import pathlib, sys
+path, live, stale = sys.argv[1:]
+file = pathlib.Path(path)
+file.write_text(file.read_text().replace(live, stale, 1))
+PY
+	err=$(mktemp)
+	if run_audit >"$err" 2>&1; then
+		printf 'self-test: the stale .omo evidence path was accepted\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+	if ! grep -q 'stale-path' "$err" || ! grep -q "$stale" "$err"; then
+		printf 'self-test: rejection did not name the stale path\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+	rm -f "$err"
+	restore
+	trap - EXIT HUP INT TERM
+	if ! run_audit >/dev/null; then
+		printf 'self-test: the restored map still fails the audit\n' >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+if ! run_audit; then
+	printf 'Fix the feature map or VERIFY.md path the audit names. Do not point a map at a missing repository path.\n' >&2
+	exit 1
+fi
