@@ -25,6 +25,8 @@ GOPROXY=off ./scripts/check-dependencies.sh
 ./mise-tasks/check-source-number --self-test
 ./mise-tasks/check-test-comments
 ./mise-tasks/check-test-comments --self-test
+./mise-tasks/check-feature-maps
+./mise-tasks/check-feature-maps --self-test
 PYTHONDONTWRITEBYTECODE=1 mise exec python@3.13.5 -- python .agents/skills/evidence/scripts/test_redaction.py
 
 build_dir=$(mktemp -d)
