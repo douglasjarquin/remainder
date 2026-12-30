@@ -1,0 +1,86 @@
+#!/bin/sh
+set -eu
+
+# internal/grok and internal/devin duplicated authIdentity + sha256.Sum256
+# instead of calling filestat.Fingerprint(path, info, "").
+
+check_root() {
+	root=$1
+	violations=$(mktemp)
+	: >"$violations"
+	find "$root/internal" -type f -name '*.go' ! -name '*_test.go' 2>/dev/null |
+		while IFS= read -r path; do
+			rel=${path#"$root"/}
+			case "$rel" in
+				internal/filestat/*) continue ;;
+			esac
+			if grep -q -E '^func authIdentity\(' "$path"; then
+				printf '%s (redeclares authIdentity)\n' "$rel" >>"$violations"
+			fi
+			if grep -q -E 'sha256\.Sum256\(\[\]byte\((authIdentity|filestat\.RevisionIdentity)\(' "$path"; then
+				printf '%s (hashes RevisionIdentity manually)\n' "$rel" >>"$violations"
+			fi
+		done
+	if [ -s "$violations" ]; then
+		while IFS= read -r rel; do
+			printf 'duplicate credential fingerprint helper: %s\n' "$rel" >&2
+		done <"$violations"
+		printf 'Use filestat.Fingerprint(path, info, "") instead of wrapping filestat.RevisionIdentity and sha256.Sum256.\n' >&2
+		rm -f "$violations"
+		return 1
+	fi
+	rm -f "$violations"
+	return 0
+}
+
+self_test() {
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+
+	good=$tmp/good
+	mkdir -p "$good/internal/grok" "$good/internal/filestat"
+	printf 'package grok\nfunc f() string { return filestat.Fingerprint(p, i, "") }\n' >"$good/internal/grok/adapter.go"
+	if ! check_root "$good"; then
+		printf 'self-test: valid filestat.Fingerprint caller was rejected\n' >&2
+		exit 1
+	fi
+
+	bad_wrapper=$tmp/bad_wrapper
+	mkdir -p "$bad_wrapper/internal/grok"
+	printf 'package grok\nfunc authIdentity(path string, info os.FileInfo) string { return filestat.RevisionIdentity(path, info, "") }\n' >"$bad_wrapper/internal/grok/auth.go"
+	err=$bad_wrapper/stderr
+	if check_root "$bad_wrapper" 2>"$err"; then
+		printf 'self-test: duplicate authIdentity wrapper was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'internal/grok/auth.go' "$err" || ! grep -q 'filestat.Fingerprint' "$err"; then
+		printf 'self-test: rejection did not name offending file and filestat.Fingerprint\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+
+	bad_hash=$tmp/bad_hash
+	mkdir -p "$bad_hash/internal/devin"
+	printf 'package devin\nvar x = fmt.Sprintf("%%x", sha256.Sum256([]byte(filestat.RevisionIdentity(p, i, ""))))\n' >"$bad_hash/internal/devin/adapter.go"
+	err=$bad_hash/stderr
+	if check_root "$bad_hash" 2>"$err"; then
+		printf 'self-test: manual sha256 over filestat.RevisionIdentity was accepted\n' >&2
+		exit 1
+	fi
+	if ! grep -q 'internal/devin/adapter.go' "$err" || ! grep -q 'filestat.Fingerprint' "$err"; then
+		printf 'self-test: rejection did not name offending file and filestat.Fingerprint\n' >&2
+		cat "$err" >&2
+		exit 1
+	fi
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+	self_test
+	exit 0
+fi
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+if [ $# -gt 0 ]; then
+	root=$1
+fi
+check_root "$root"
