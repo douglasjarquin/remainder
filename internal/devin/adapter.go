@@ -3,7 +3,6 @@ package devin
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 var sourceIdentity = evidence.SourceIdentity{Kind: "native_file_http", Name: "devin_credentials_toml"}
@@ -109,7 +109,7 @@ func fileBinding(path string, info os.FileInfo) cache.Binding {
 		ResponseBoundary:      responseBoundary,
 		SourceKind:            sourceIdentity.Kind,
 		SourceName:            sourceIdentity.Name,
-		CredentialFingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(authIdentity(path, info)))),
+		CredentialFingerprint: filestat.Fingerprint(path, info, ""),
 		RevisionEvidence:      cache.RevisionEvidenceDistinct,
 	}
 }

@@ -3,7 +3,6 @@ package grok
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/douglasjarquin/remainder/internal/cache"
 	"github.com/douglasjarquin/remainder/internal/evidence"
+	"github.com/douglasjarquin/remainder/internal/filestat"
 )
 
 var sourceIdentity = evidence.SourceIdentity{Kind: "native_file_http", Name: "grok_auth_json"}
@@ -92,7 +92,7 @@ func fileBinding(path string, info os.FileInfo) cache.Binding {
 		ResponseBoundary:      "grok_credits_config",
 		SourceKind:            sourceIdentity.Kind,
 		SourceName:            sourceIdentity.Name,
-		CredentialFingerprint: fmt.Sprintf("%x", sha256.Sum256([]byte(authIdentity(path, info)))),
+		CredentialFingerprint: filestat.Fingerprint(path, info, ""),
 		RevisionEvidence:      cache.RevisionEvidenceDistinct,
 	}
 }

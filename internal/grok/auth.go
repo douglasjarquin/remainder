@@ -228,7 +228,3 @@ func stringValue(value any) string {
 	text, _ := value.(string)
 	return text
 }
-
-func authIdentity(path string, info os.FileInfo) string {
-	return filestat.RevisionIdentity(path, info, "")
-}

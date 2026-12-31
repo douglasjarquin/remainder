@@ -180,7 +180,3 @@ func quotedString(raw string) (string, string, bool) {
 	}
 	return raw[1 : end+1], strings.TrimSpace(raw[end+2:]), true
 }
-
-func authIdentity(path string, info os.FileInfo) string {
-	return filestat.RevisionIdentity(path, info, "")
-}

@@ -23,6 +23,8 @@ GOPROXY=off ./scripts/check-dependencies.sh
 ./mise-tasks/check-javascript-family --self-test
 ./mise-tasks/check-source-number
 ./mise-tasks/check-source-number --self-test
+./mise-tasks/check-filestat-fingerprint
+./mise-tasks/check-filestat-fingerprint --self-test
 ./mise-tasks/check-test-comments
 ./mise-tasks/check-test-comments --self-test
 ./mise-tasks/check-feature-maps
