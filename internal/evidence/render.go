@@ -2,8 +2,9 @@ package evidence
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,111 +17,167 @@ func RenderCompact(observation Observation, now time.Time) (string, error) {
 	if err := observation.Validate(); err != nil {
 		return "", err
 	}
-	age := now.Sub(observation.ObservedAt)
-	age = max(age, 0)
-	parts := []string{
-		"schema=" + observation.SchemaVersion,
-		"provider=" + strconv.Quote(string(observation.Provider)),
-		"profile=" + strconv.Quote(string(observation.Profile)),
-		"observed_at=" + observation.ObservedAt.Format(time.RFC3339Nano),
-		"age_seconds=" + strconv.FormatInt(int64(age/time.Second), 10),
-		"freshness=" + string(observation.Freshness),
-		"outcome=" + string(observation.Outcome),
-		"identity=" + safeToken(string(observation.Account.Binding)),
-		"account=" + strconv.Quote(observation.Account.LastObserved),
-		"source=" + strconv.Quote(observation.Source.Kind+"/"+observation.Source.Name),
+	age := max(now.Sub(observation.ObservedAt), 0)
+	buf := make([]byte, 0, 512)
+	buf = append(buf, "schema="...)
+	buf = append(buf, observation.SchemaVersion...)
+	buf = append(buf, " provider="...)
+	buf = strconv.AppendQuote(buf, string(observation.Provider))
+	buf = append(buf, " profile="...)
+	buf = strconv.AppendQuote(buf, string(observation.Profile))
+	buf = append(buf, " observed_at="...)
+	buf = observation.ObservedAt.AppendFormat(buf, time.RFC3339Nano)
+	buf = append(buf, " age_seconds="...)
+	buf = strconv.AppendInt(buf, int64(age/time.Second), 10)
+	buf = append(buf, " freshness="...)
+	buf = append(buf, observation.Freshness...)
+	buf = append(buf, " outcome="...)
+	buf = append(buf, observation.Outcome...)
+	buf = append(buf, " identity="...)
+	buf = appendSafeToken(buf, string(observation.Account.Binding))
+	buf = append(buf, " account="...)
+	buf = strconv.AppendQuote(buf, observation.Account.LastObserved)
+	buf = append(buf, " source="...)
+	buf = strconv.AppendQuote(buf, observation.Source.Kind+"/"+observation.Source.Name)
+
+	windows := observation.Windows
+	if len(windows) > 1 && !slices.IsSortedFunc(windows, compareWindows) {
+		windows = slices.Clone(windows)
+		slices.SortFunc(windows, compareWindows)
 	}
-	windows := append([]Window(nil), observation.Windows...)
-	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
-	windowParts := make([]string, 0, len(windows))
-	for _, window := range windows {
-		limits := append([]Limit(nil), window.Limits...)
-		sort.Slice(limits, func(i, j int) bool { return limits[i].ID < limits[j].ID })
-		limitParts := make([]string, 0, len(limits))
-		for _, limit := range limits {
-			part := safeToken(string(limit.Field)) + "=" + formatValue(limit, safeToken(window.Unit))
+	buf = append(buf, " windows="...)
+	for wi, window := range windows {
+		if wi > 0 {
+			buf = append(buf, ';')
+		}
+		limits := window.Limits
+		if len(limits) > 1 && !slices.IsSortedFunc(limits, compareLimits) {
+			limits = slices.Clone(limits)
+			slices.SortFunc(limits, compareLimits)
+		}
+		buf = appendSafeToken(buf, string(window.ID))
+		buf = append(buf, '/')
+		buf = appendSafeToken(buf, string(window.Scope))
+		buf = append(buf, ':')
+		for li, limit := range limits {
+			if li > 0 {
+				buf = append(buf, ',')
+			}
+			buf = appendSafeToken(buf, string(limit.Field))
+			buf = append(buf, '=')
+			buf = appendValue(buf, limit.Value, window.Unit)
 			if limit.Value.State != ValueDefined && limit.Value.State != ValueZero && window.Unit != "" {
-				part += " unit=" + safeToken(window.Unit)
+				buf = append(buf, " unit="...)
+				buf = appendSafeToken(buf, window.Unit)
 			}
 			if limit.ResetAt != nil {
-				part += " reset=" + limit.ResetAt.Format(time.RFC3339Nano)
+				buf = append(buf, " reset="...)
+				buf = limit.ResetAt.AppendFormat(buf, time.RFC3339Nano)
 			}
 			if limit.Duration != nil {
-				part += " duration=" + limit.Duration.String()
+				buf = append(buf, " duration="...)
+				buf = append(buf, limit.Duration.String()...)
 			}
-			limitParts = append(limitParts, part)
 		}
-		part := safeToken(string(window.ID)) + "/" + safeToken(string(window.Scope)) + ":" + strings.Join(limitParts, ",")
 		if window.Pace != nil {
-			part += " " + formatPace(*window.Pace, safeToken(window.Unit))
+			buf = append(buf, ' ')
+			buf = appendPace(buf, *window.Pace, window.Unit)
 		}
-		windowParts = append(windowParts, part)
 	}
-	parts = append(parts, "windows="+strings.Join(windowParts, ";"))
 	if len(observation.Failures) > 0 {
-		failures := make([]string, 0, len(observation.Failures))
-		for _, failure := range observation.Failures {
-			failures = append(failures, strconv.Quote(failure.Scope+":"+failure.Message))
+		buf = append(buf, " failures="...)
+		for fi, failure := range observation.Failures {
+			if fi > 0 {
+				buf = append(buf, ',')
+			}
+			buf = strconv.AppendQuote(buf, failure.Scope+":"+failure.Message)
 		}
-		parts = append(parts, "failures="+strings.Join(failures, ","))
 	}
-	return strings.Join(parts, " "), nil
+	return string(buf), nil
 }
 
-func formatPace(pace Pace, unit string) string {
-	parts := []string{
-		"pace=" + safeToken(string(pace.Status)),
-		"pace_calculation=" + safeToken(pace.Calculation),
-		"pace_calculated_at=" + pace.CalculatedAt.Format(time.RFC3339Nano),
-		"pace_observed_at=" + pace.Inputs.ObservedAt.Format(time.RFC3339Nano),
-		"pace_remaining=" + formatPaceValue(pace.Inputs.Remaining, unit),
-	}
+func compareWindows(a, b Window) int {
+	return cmp.Compare(a.ID, b.ID)
+}
+
+func compareLimits(a, b Limit) int {
+	return cmp.Compare(a.ID, b.ID)
+}
+
+func appendPace(buf []byte, pace Pace, unit string) []byte {
+	buf = append(buf, "pace="...)
+	buf = appendSafeToken(buf, string(pace.Status))
+	buf = append(buf, " pace_calculation="...)
+	buf = appendSafeToken(buf, pace.Calculation)
+	buf = append(buf, " pace_calculated_at="...)
+	buf = pace.CalculatedAt.AppendFormat(buf, time.RFC3339Nano)
+	buf = append(buf, " pace_observed_at="...)
+	buf = pace.Inputs.ObservedAt.AppendFormat(buf, time.RFC3339Nano)
+	buf = append(buf, " pace_remaining="...)
+	buf = appendValue(buf, pace.Inputs.Remaining, unit)
 	if pace.Reason != "" {
-		parts = append(parts, "pace_reason="+safeToken(pace.Reason))
+		buf = append(buf, " pace_reason="...)
+		buf = appendSafeToken(buf, pace.Reason)
 	}
 	if pace.Inputs.ResetAt != nil {
-		parts = append(parts, "pace_reset="+pace.Inputs.ResetAt.Format(time.RFC3339Nano))
+		buf = append(buf, " pace_reset="...)
+		buf = pace.Inputs.ResetAt.AppendFormat(buf, time.RFC3339Nano)
 	}
 	if pace.Inputs.Duration != nil {
-		parts = append(parts, "pace_duration="+pace.Inputs.Duration.String())
+		buf = append(buf, " pace_duration="...)
+		buf = append(buf, pace.Inputs.Duration.String()...)
 	}
 	if pace.TimeRemainingPercent != nil {
-		parts = append(parts, "pace_time_remaining="+pace.TimeRemainingPercent.String()+"percent")
+		buf = append(buf, " pace_time_remaining="...)
+		buf = append(buf, pace.TimeRemainingPercent.String()...)
+		buf = append(buf, "percent"...)
 	}
 	if pace.ReservePercentPoints != nil {
-		parts = append(parts, "pace_reserve="+pace.ReservePercentPoints.String()+"percentage_points")
+		buf = append(buf, " pace_reserve="...)
+		buf = append(buf, pace.ReservePercentPoints.String()...)
+		buf = append(buf, "percentage_points"...)
 	}
-	return strings.Join(parts, " ")
+	return buf
 }
 
-func formatPaceValue(value Value, unit string) string {
-	return formatValue(Limit{Value: value}, unit)
-}
-
-func safeToken(value string) string {
-	if value == "" || strings.IndexFunc(value, func(r rune) bool {
-		return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || strings.ContainsRune(" \t\r\n;:=/,\\\"", r)
-	}) >= 0 {
-		return strconv.Quote(value)
+func appendSafeToken(buf []byte, value string) []byte {
+	if value == "" || needsQuoting(value) {
+		return strconv.AppendQuote(buf, value)
 	}
-	return value
+	return append(buf, value...)
 }
 
-func formatValue(limit Limit, unit string) string {
-	switch limit.Value.State {
-	case ValueDefined, ValueZero:
-		if limit.Value.Amount == nil {
-			return "unknown"
+func needsQuoting(value string) bool {
+	for i := range len(value) {
+		b := value[i]
+		if b >= 0x80 {
+			return strings.IndexFunc(value[i:], func(r rune) bool {
+				return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' || strings.ContainsRune(" \t\r\n;:=/,\\\"", r)
+			}) >= 0
 		}
-		return limit.Value.Amount.String() + unit
+		if b < 0x20 || b == 0x7f || b == ' ' || b == ';' || b == ':' || b == '=' || b == '/' || b == ',' || b == '\\' || b == '"' {
+			return true
+		}
+	}
+	return false
+}
+
+func appendValue(buf []byte, value Value, unit string) []byte {
+	switch value.State {
+	case ValueDefined, ValueZero:
+		if value.Amount == nil {
+			return append(buf, "unknown"...)
+		}
+		buf = append(buf, value.Amount.String()...)
+		return appendSafeToken(buf, unit)
 	case ValueUnknown:
-		return string(ValueUnknown)
+		return append(buf, ValueUnknown...)
 	case ValueUnlimited:
-		return string(ValueUnlimited)
+		return append(buf, ValueUnlimited...)
 	case ValueNotApplicable:
-		return string(ValueNotApplicable)
+		return append(buf, ValueNotApplicable...)
 	default:
-		return "unknown"
+		return append(buf, "unknown"...)
 	}
 }
 
@@ -191,11 +248,17 @@ func RenderJSON(observation Observation) ([]byte, error) {
 		value := observation.SourceAt.Format(time.RFC3339Nano)
 		result.SourceAt = &value
 	}
-	windows := append([]Window(nil), observation.Windows...)
-	sort.Slice(windows, func(i, j int) bool { return windows[i].ID < windows[j].ID })
+	windows := observation.Windows
+	if len(windows) > 1 && !slices.IsSortedFunc(windows, compareWindows) {
+		windows = slices.Clone(windows)
+		slices.SortFunc(windows, compareWindows)
+	}
 	for _, window := range windows {
-		limits := append([]Limit(nil), window.Limits...)
-		sort.Slice(limits, func(i, j int) bool { return limits[i].ID < limits[j].ID })
+		limits := window.Limits
+		if len(limits) > 1 && !slices.IsSortedFunc(limits, compareLimits) {
+			limits = slices.Clone(limits)
+			slices.SortFunc(limits, compareLimits)
+		}
 		parsed := jsonWindow{ID: window.ID, Scope: window.Scope, Unit: window.Unit}
 		for _, limit := range limits {
 			item := jsonLimit{ID: limit.ID, Field: limit.Field, State: limit.Value.State, Amount: limit.Value.Amount}
