@@ -9,3 +9,4 @@
 | 2026-12-10 | feature-maps | docs/features/help-and-version.md + README Evidence link | 744446dc47e79d1d688b04a27c5107ed5519629d | #85 | proposed |
 | 2026-12-15 | feature-maps | docs/features/install.md + README Evidence link | 45bd631292172aed554b86af2b8dcb196f5f188b | #87 | proposed |
 | 2027-01-01 | improve | performance: internal/evidence/render.go (RenderCompact single-buffer encoding + sorted fast path) | 0dacdc4449115c2aae94bc2d978020b6bf8cf84b | open | open |
+| 2027-01-02 | improve | usability/UI-UX: internal/cli/cache_adapter.go (list supported providers in unsupported --provider error) | e0034d4a355ef7e2c15f4af9089aec9cb721fb08 | open | open |
