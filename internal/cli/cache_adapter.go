@@ -150,7 +150,7 @@ func (a runtimeAdapter) provider(request evidence.Request) (nativeAdapter, error
 	case antigravity.Provider:
 		provider = antigravity.Adapter{}
 	default:
-		return nil, fmt.Errorf("%w: unsupported provider %q", evidence.ErrInvalidSelection, request.Provider)
+		return nil, fmt.Errorf("%w: unsupported provider %q (supported: codex, claude, grok, cursor, devin, antigravity)", evidence.ErrInvalidSelection, request.Provider)
 	}
 	if provider == nil {
 		return nil, ErrUnavailable
